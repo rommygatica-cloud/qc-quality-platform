@@ -11,6 +11,554 @@ function openTraceabilityModule(module) {
 
   home.style.display = "none";
 
+// 🫘 TRACEABILITY — QUALITY INTELLIGENCE
+if (module === "push-items") {
+
+  content.innerHTML = `
+    <section class="qaPanel">
+
+      <button class="secondaryBtn"
+        onclick="backToTraceabilityHome()">
+        ← Back
+      </button>
+
+      <div class="qaPanelHeader" style="margin-top:18px;">
+        <div>
+          <h2>📊 Quality Intelligence</h2>
+          <p>Executive Quality Reporting & Inventory Priorities</p>
+        </div>
+      </div>
+
+      <div class="qaPanel" style="margin-top:24px;">
+        <h3>📋 Push Items</h3>
+
+<p style="color:#64748b;">
+  Priority inventory monitoring based on QC condition.
+</p>
+
+<div style="margin:20px 0;">
+
+  <label for="pushCommodityFilter"
+    style="display:block; font-weight:600; margin-bottom:8px;">
+    Commodity
+  </label>
+
+  <select id="pushCommodityFilter" style="
+    min-width:220px;
+    padding:12px;
+    border:1px solid #cbd5e1;
+    border-radius:10px;
+    background:white;
+    font-size:14px;
+  ">
+    <option value="">All Commodities</option>
+  </select>
+
+</div>
+
+        <div id="pushItemsDashboard">
+          Loading dashboard...
+        </div>
+      </div>
+
+    </section>
+  `;
+
+// 🫘 PUSH ITEMS — LOAD CURRENT FAMOUS INVENTORY
+Promise.all([
+  loadFamousInventoryFromSupabase(),
+  loadDecofrutScoresFromSupabase()
+])
+  .then(([rows, qcRows]) => {
+    inventoryExplorerRows = rows;
+    associateDecofrutScores(qcRows);
+    // 🫘 PUSH ITEMS — DYNAMIC COMMODITY SELECTOR
+
+const commodityNames = {
+  GP: "🍇 Grapes",
+  CH: "🍒 Cherries",
+  LE: "🍋 Lemons",
+  MD: "🍊 Mandarins",
+  OR: "🍊 Oranges",
+  PH: "🍑 Peaches",
+  PL: "🟣Plums",
+  AC: "🍑 Apricots",
+  CL: "🍊 Clementines",
+  NE: "🍑Nectarines",
+  PT: "🟣Pluots"
+};
+
+const commodityFilter = document.getElementById(
+  "pushCommodityFilter"
+);
+
+const commodities = [...new Set(
+  rows.map(r =>
+    String(r.commodity || "").trim().toUpperCase()
+  ).filter(Boolean)
+)].sort();
+
+if (commodityFilter) {
+  commodities.forEach(code => {
+    const option = document.createElement("option");
+
+    option.value = code;
+    option.textContent = commodityNames[code] || code;
+
+    commodityFilter.appendChild(option);
+  });
+}
+
+function renderPushItemsReport() {
+// 🫘 PUSH ITEMS — DYNAMIC CONDITION 4 FILTER
+
+const selectedCommodity = commodityFilter?.value || "";
+
+// 🫘 PUSH ITEMS — QC COVERAGE
+
+const commodityRows = rows.filter(r => {
+  const commodity = String(r.commodity || "")
+    .trim().toUpperCase();
+
+  return !selectedCommodity ||
+    commodity === selectedCommodity;
+});
+
+const scoredRows = commodityRows.filter(r =>
+  /^[A-D][1-4]$/.test(
+    String(r.qcScore || "").trim().toUpperCase()
+  )
+);
+
+const qcCoverage = commodityRows.length
+  ? (scoredRows.length / commodityRows.length) * 100
+  : 0;
+
+console.log("🫘 QC COVERAGE:", {
+  totalRecords: commodityRows.length,
+  withQC: scoredRows.length,
+  withoutQC: commodityRows.length - scoredRows.length,
+  coverage: qcCoverage.toFixed(1) + "%"
+});
+
+const pushRows = rows.filter(r => {
+
+  const commodity = String(r.commodity || "")
+    .trim().toUpperCase();
+
+  const score = String(r.qcScore || "")
+    .trim().toUpperCase();
+
+  const matchesCommodity =
+    !selectedCommodity ||
+    commodity === selectedCommodity;
+
+  return matchesCommodity && /^[A-D]4$/.test(score);
+
+});
+
+console.log("🫘 PUSH ITEMS FILTERED:", {
+  records: pushRows.length,
+  totalBoxes: pushRows.reduce(
+    (sum, r) => sum + (Number(r.boxes) || 0),
+    0
+  )
+});
+
+    const dashboard = document.getElementById("pushItemsDashboard");
+    if (!dashboard) return;
+
+    const totalBoxes = pushRows.reduce(
+  (sum, row) => sum + (Number(row.boxes) || 0),
+  0
+);
+
+const growers = new Set(
+  pushRows.map(row => row.grower).filter(Boolean)
+);
+
+const uniquePushPallets = new Set(
+  pushRows
+    .map(row => String(row.pallet ?? "").trim())
+    .filter(Boolean)
+);
+
+// 🫘 PUSH ITEMS — GROUPED REPORT
+const pushSummary = groupInventoryRows(pushRows, [
+  "location",
+  "commodity",
+  "grower",
+  "variety",
+  "gs1lot",
+  "size",
+  "package"
+]);
+
+pushSummary.sort((a, b) => b.totalBoxes - a.totalBoxes);
+
+console.log("🫘 PUSH ITEMS SUMMARY:", pushSummary);
+
+    dashboard.innerHTML = `
+      <div class="qaKpiGrid">
+  <article class="stat">
+    <b>${uniquePushPallets.size.toLocaleString("en-US")}</b>
+<span>Condition 4 Pallets</span>
+  </article>
+
+  <article class="stat">
+    <b style="color:#dc2626;">
+      ${totalBoxes.toLocaleString("en-US")}
+    </b>
+    <span>Condition 4 Boxes</span>
+  </article>
+
+  <article class="stat">
+    <b>${growers.size}</b>
+        <span>Affected Growers</span>
+  </article>
+  <article class="stat">
+  <b style="color:${
+    !commodityRows.length ? "#64748b" :
+    qcCoverage >= 95 ? "#16a34a" :
+    qcCoverage >= 80 ? "#d97706" :
+    "#dc2626"
+  };">
+    ${commodityRows.length ? qcCoverage.toFixed(1) + "%" : "N/A"}
+  </b>
+  <span title="${scoredRows.length} of ${commodityRows.length} inventory records with valid QC scores">
+    QC Coverage
+  </span>
+</article>
+</div>
+
+      <!-- 🫘 PUSH ITEMS — SUMMARY TABLE -->
+<h3 style="margin-top:28px;">
+  📋 Condition 4 Inventory Summary
+</h3>
+
+<p style="color:#64748b; margin-bottom:16px;">
+  ${
+    !commodityRows.length
+      ? "No inventory records available."
+      : !scoredRows.length
+        ? "No valid QC scores available for this inventory."
+        : pushSummary.length
+          ? `${pushSummary.length} priority product groups identified.`
+          : "No priority items identified based on available QC scores."
+  }
+</p>
+
+${commodityRows.length > scoredRows.length ? `
+  <div style="
+    background:#fffbeb;
+    border:1px solid #fde68a;
+    border-radius:10px;
+    padding:12px 16px;
+    margin-bottom:16px;
+    color:#92400e;
+    font-size:13px;
+  ">
+    ℹ️ ${commodityRows.length - scoredRows.length} inventory
+    records without valid QC scores.
+    Priority assessment may be incomplete.
+  </div>
+` : ""}
+
+<div class="qaTableWrap">
+  <table class="qaTable">
+
+    <thead>
+      <tr>
+        <th>Location</th>
+        <th>Commodity</th>
+        <th>Grower</th>
+        <th>Variety</th>
+        <th>GS1 Lot</th>
+        <th>Size</th>
+        <th>Package</th>
+        <th>Pallets</th>
+        <th>Boxes</th>
+      </tr>
+    </thead>
+
+    <tbody>
+      ${pushSummary.map(group => `
+        <tr>
+          ${group.values.map((value, index) => `
+  <td>${
+    index === 1
+      ? commodityNames[value.toUpperCase()] || value
+      : value
+  }</td>
+`).join("")}
+
+          <td>${group.palletCount}</td>
+
+          <td style="font-weight:600; color:#dc2626;">
+            ${group.totalBoxes.toLocaleString("en-US")}
+          </td>
+        </tr>
+      `).join("")}
+    </tbody>
+
+    <tfoot>
+      <tr style="font-weight:700; background:#f8fafc;">
+        <td colspan="8">Total Priority Inventory (Boxes)</td>
+        <td style="color:#dc2626;">
+          ${totalBoxes.toLocaleString("en-US")}
+        </td>
+      </tr>
+    </tfoot>
+
+  </table>
+</div>
+
+      <!-- 🫘 QUALITY INTELLIGENCE — REPORT ACTIONS -->
+<div style="
+  display:flex;
+  justify-content:flex-end;
+  gap:12px;
+  flex-wrap:wrap;
+  margin-top:24px;
+">
+
+  <button
+  type="button"
+  class="secondaryBtn"
+  id="pushItemsExportBtn"
+  title="Export priority inventory report">
+  📥 Export Excel
+</button>
+
+<button
+  type="button"
+  class="secondaryBtn"
+  id="pushItemsCopyEmailBtn"
+  title="Copy formatted email to clipboard">
+  📋 Copy Formatted Email
+</button>
+
+  <button
+  type="button"
+  class="primaryBtn"
+  id="pushItemsEmailBtn"
+  title="Generate executive priority inventory email">
+  ✉️ Create Email
+</button>
+
+</div>
+
+    `;
+
+// 🫘 PUSH ITEMS — COPY FORMATTED EMAIL
+document.getElementById("pushItemsCopyEmailBtn")
+  ?.addEventListener("click", async () => {
+
+    const reportTable = document.querySelector(
+      "#pushItemsDashboard .qaTable"
+    );
+
+    if (!reportTable || !pushSummary.length) {
+      alert("No priority items available to copy.");
+      return;
+    }
+
+    const table = reportTable.cloneNode(true);
+
+    table.style.cssText = `
+      border-collapse:collapse;
+      font-family:Arial,sans-serif;
+      font-size:12px;
+      width:100%;
+    `;
+
+    table.querySelectorAll("th, td").forEach(cell => {
+      cell.style.border = "1px solid #d1d5db";
+      cell.style.padding = "8px 12px";
+    });
+
+    table.querySelectorAll("th").forEach(cell => {
+      cell.style.backgroundColor = "#DDAA13";
+      cell.style.color = "#ffffff";
+      cell.style.fontWeight = "bold";
+    });
+
+    const html = `
+      <div style="font-family:Arial,sans-serif;font-size:13px;">
+
+        <p>Good afternoon team,</p>
+
+        <p>Please find below the current priority inventory
+        summary, based on available QC scores and Famous inventory.</p>
+
+        <p><b>Overall Summary:</b><br>
+        Priority Inventory: ${totalBoxes.toLocaleString("en-US")} boxes<br>
+        Pallets: ${uniquePushPallets.size}<br>
+        Growers: ${growers.size}<br>
+
+        <p>We recommend reviewing these items for priority movement,
+        subject to QC/QA disposition and customer specifications.</p>
+
+        <p><b>Priority Inventory Details:</b></p>
+
+        ${table.outerHTML}
+
+        <p>Thank you.</p>
+
+      </div>
+    `;
+
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          "text/html": new Blob([html], {
+            type: "text/html"
+          })
+        })
+      ]);
+
+      alert("✅ Formatted email copied. Paste it into Outlook.");
+
+    } catch (error) {
+      console.error("Formatted email copy error:", error);
+      alert("Unable to copy formatted email.");
+    }
+
+  });
+
+// 🫘 PUSH ITEMS — CREATE EMAIL
+document.getElementById("pushItemsEmailBtn")
+  ?.addEventListener("click", () => {
+
+    const reportDate = new Date().toLocaleDateString("en-US", {
+      timeZone: "America/New_York",
+      month: "long",
+      day: "numeric",
+      year: "numeric"
+    });
+
+const commodityLabel = selectedCommodity
+  ? (commodityNames[selectedCommodity] || selectedCommodity)
+      .replace(/^[^\p{L}\p{N}]+/u, "").trim()
+  : "All Commodities";
+
+const subject = `QC Priority Inventory – ${commodityLabel} | ${reportDate}`;
+
+const uniquePushLots = new Set(
+  pushRows
+    .map(r => String(r.gs1lot ?? "").trim())
+    .filter(Boolean)
+);
+
+    const body = [
+      "Good afternoon team,",
+      "",
+`Please find below the current priority inventory summary for ${commodityLabel.toLowerCase()}, based on the available QC scores and Famous inventory.`,
+      "",
+      "Overall Summary:",
+      `• Priority Inventory: ${totalBoxes.toLocaleString("en-US")} boxes`,
+      `• Pallets: ${uniquePushPallets.size}`,
+      `• Growers: ${growers.size}`,
+      `• GS1 Lots: ${uniquePushLots.size}`,
+      "",
+      "We recommend reviewing these items for priority movement, subject to QC/QA disposition and customer specifications.",
+      "",
+"Priority Inventory Details:",
+"",
+...pushSummary.map(group =>
+  `${group.values[2]}  |  ${group.values[3]}  |  GS1 Lot: ${group.values[4]}  |  Size: ${group.values[5]}  |  ${group.values[6]}  |  ${group.totalBoxes.toLocaleString("en-US")} boxes`
+).join("\n\n").split("\n"),
+      "",
+      "Thank you."
+    ].join("\n");
+
+    window.location.href =
+      `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+  });
+
+    // 🫘 PUSH ITEMS — EXPORT EXCEL
+document.getElementById("pushItemsExportBtn")
+  ?.addEventListener("click", () => {
+
+    const exportRows = pushSummary.map(group => ({
+  "Location": group.values[0],
+ "Commodity": (
+  commodityNames[group.values[1].toUpperCase()]
+  || group.values[1]
+).replace(/^[^\p{L}\p{N}]+/u, "").trim(),
+  "Grower": group.values[2],
+  "Variety": group.values[3],
+  "GS1 Lot": group.values[4],
+  "Size": group.values[5],
+  "Package": group.values[6],
+  "Pallets": group.palletCount,
+  "Boxes": group.totalBoxes
+}));
+
+    const worksheet = XLSX.utils.json_to_sheet(exportRows);
+// 🫘 PUSH ITEMS — EXCEL FORMATTING
+worksheet["!cols"] = [
+  { wch: 22 }, // Location
+  { wch: 16 }, // Commodity
+  { wch: 14 }, // Grower
+  { wch: 24 }, // Variety
+  { wch: 18 }, // GS1 Lot
+  { wch: 10 }, // Size
+  { wch: 16 }, // Package
+  { wch: 12 }, // Pallets
+  { wch: 14 }  // Boxes
+];
+
+// Enable Excel filters
+worksheet["!autofilter"] = {
+  ref: worksheet["!ref"]
+};
+
+
+    const workbook = XLSX.utils.book_new();
+
+    XLSX.utils.book_append_sheet(
+      workbook,
+      worksheet,
+      "Push Items"
+    );
+
+        XLSX.writeFile(
+      workbook,
+      `QC_Push_Items_${new Date().toLocaleDateString("en-CA", {
+        timeZone: "America/New_York"
+      })}.xlsx`
+    );
+
+  });
+
+} // End renderPushItemsReport
+
+// 🫘 PUSH ITEMS — COMMODITY FILTER EVENT
+commodityFilter?.addEventListener(
+  "change",
+  renderPushItemsReport
+);
+
+// 🫘 PUSH ITEMS — INITIAL RENDER
+renderPushItemsReport();
+
+  })
+  .catch(error => {
+    console.error("Push Items inventory error:", error);
+
+    const dashboard = document.getElementById("pushItemsDashboard");
+    if (dashboard) {
+      dashboard.textContent = "Unable to load inventory.";
+    }
+  });
+
+return;
+
+  return;
+}
+
   if (module === "inventory") {
 
     content.innerHTML = `
@@ -984,9 +1532,16 @@ function renderDashboardEasternInventory(rows) {
 
   const commodityNames = {
     GP: "🍇 Grapes",
-    LE: "🍋 Lemons",
-    MD: "🍊 Mandarins",
-    OR: "🍊 Oranges"
+  CH: "🍒 Cherries",
+  LE: "🍋 Lemons",
+  MD: "🍊 Mandarins",
+  OR: "🍊 Oranges",
+  PH: "🍑 Peaches",
+  PL: "🟣Plums",
+  AC: "🍑 Apricots",
+  CL: "🍊 Clementines",
+  NE: "🍑Nectarines",
+  PT: "🟣Pluots"
   };
 
   container.innerHTML = `
