@@ -6001,8 +6001,9 @@ window.updateArrivalField = async function updateArrivalField(id, field, value) 
     status: "arrivals.edit_status",
     priority: "arrivals.edit_priority",
     eta: "arrivals.edit_eta",
+    warehouse_eta: "arrivals.edit_eta",
     door: "arrivals.edit_status"
-  }[field];
+}[field];
 
   if (
     requiredPermission &&
@@ -6046,9 +6047,12 @@ if (field === "status") {
 }
   console.log("Updating:", id, field, value);
 
-  const updates = {
-    [field]: value
-  };
+  // 🫘 ARRIVALS — ALLOW CLEAR ETA
+const updates = {
+  [field]: ["eta", "warehouse_eta"].includes(field) && value === ""
+    ? null
+    : value
+};
 
   if (
   field === "status" &&
