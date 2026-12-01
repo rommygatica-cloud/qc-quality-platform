@@ -5387,8 +5387,16 @@ if (manifestError) {
   console.error("Manifest lines error:", manifestError);
 }
 
-const { data: inspectionSamples, error: inspectionSamplesError } =
-  await supabaseClient
+// 🫘 ARRIVALS — PAGINATED QC INSPECTION SAMPLES
+
+const inspectionSamples = [];
+let inspectionSamplesError = null;
+
+const inspectionPageSize = 500;
+
+for (let start = 0; ; start += inspectionPageSize) {
+
+  const { data, error } = await supabaseClient
     .from("qc_inspection_samples")
     .select(`
       id,
@@ -5403,7 +5411,28 @@ const { data: inspectionSamples, error: inspectionSamplesError } =
         source_sheet_id,
         inspection_type
       )
-    `);
+    `)
+    .order("id", { ascending: true })
+    .range(start, start + inspectionPageSize - 1);
+
+  if (error) {
+    inspectionSamplesError = error;
+    inspectionSamples.length = 0;
+    break;
+  }
+
+  inspectionSamples.push(...(data || []));
+
+  if (!data || data.length < inspectionPageSize) {
+    break;
+  }
+
+}
+
+console.log(
+  "🫘 ARRIVALS — TOTAL QC SAMPLES LOADED:",
+  inspectionSamples.length
+);
 
 if (inspectionSamplesError) {
   console.error(
