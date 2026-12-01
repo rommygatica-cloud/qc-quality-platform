@@ -83,6 +83,38 @@ if (module === "push-items") {
 
 </div>
 
+<!-- 🫘 QUALITY INTELLIGENCE — REPORT VISIBILITY -->
+
+<div style="
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:20px;
+  padding:14px 18px;
+  margin:16px 0;
+  background:#f8fafc;
+  border:1px solid #e2e8f0;
+  border-radius:10px;
+">
+
+  <strong style="color:#334155;">
+    Report Visibility
+  </strong>
+
+  <label style="cursor:pointer;">
+    <input type="checkbox"
+      id="pushShowPallets" checked>
+    Show Pallets
+  </label>
+
+  <label style="cursor:pointer;">
+    <input type="checkbox"
+      id="pushShowBoxes" checked>
+    Show Boxes
+  </label>
+
+</div>
+
         <div id="pushItemsDashboard">
           Loading dashboard...
         </div>
@@ -198,6 +230,15 @@ recommendationFilter?.addEventListener(
 );
 
 function renderPushItemsReport() {
+
+// 🫘 PUSH ITEMS — REPORT COLUMN VISIBILITY
+
+const showPallets =
+  document.getElementById("pushShowPallets")?.checked ?? true;
+
+const showBoxes =
+  document.getElementById("pushShowBoxes")?.checked ?? true;
+
 // 🫘 PUSH ITEMS — DYNAMIC CONDITION 4 FILTER
 
 const selectedCommodity = commodityFilter?.value || "";
@@ -380,9 +421,9 @@ ${commodityRows.length > scoredRows.length ? `
         <th>GS1 Lot</th>
         <th>Size</th>
         <th>Package</th>
-        <th>Pallets</th>
-        <th>Boxes</th>
-        <th>QC Recommendation</th>
+        ${showPallets ? "<th>Pallets</th>" : ""}
+        ${showBoxes ? "<th>Boxes</th>" : ""}
+      <th>QC Recommendation</th>
       </tr>
     </thead>
 
@@ -397,11 +438,15 @@ ${commodityRows.length > scoredRows.length ? `
   }</td>
 `).join("")}
 
-          <td>${group.palletCount}</td>
+          ${showPallets ? `
+  <td>${group.palletCount}</td>
+` : ""}
 
-          <td style="font-weight:600; color:#dc2626;">
-            ${group.totalBoxes.toLocaleString("en-US")}
-          </td>
+${showBoxes ? `
+  <td style="font-weight:600; color:#dc2626;">
+    ${group.totalBoxes.toLocaleString("en-US")}
+  </td>
+` : ""}
           <td>
   <select
     class="pushRecommendationSelect"
@@ -432,14 +477,19 @@ ${commodityRows.length > scoredRows.length ? `
       `).join("")}
     </tbody>
 
-    <tfoot>
-      <tr style="font-weight:700; background:#f8fafc;">
-        <td colspan="8">Total Priority Inventory (Boxes)</td>
-        <td style="color:#dc2626;">
-          ${totalBoxes.toLocaleString("en-US")}
-        <td></td>
-      </tr>
-    </tfoot>
+    ${showBoxes ? `
+  <tfoot>
+    <tr style="font-weight:700; background:#f8fafc;">
+      <td colspan="${7 + (showPallets ? 1 : 0)}">
+        Total Priority Inventory (Boxes)
+      </td>
+      <td style="color:#dc2626;">
+        ${totalBoxes.toLocaleString("en-US")}
+      </td>
+      <td></td>
+    </tr>
+  </tfoot>
+` : ""}
 
   </table>
 </div>
@@ -644,11 +694,21 @@ const groupedEmailTables = emailSections.map(section => {
       ${section.name.toUpperCase()}
     </h3>
 
-    <p style="margin:6px 0 14px;">
+    ${showPallets || showBoxes ? `
+  <p style="margin:6px 0 14px;">
+
+    ${showPallets ? `
       <b>Pallets:</b> ${sectionPallets.toLocaleString("en-US")}
-      &nbsp; | &nbsp;
+    ` : ""}
+
+    ${showPallets && showBoxes ? "&nbsp; | &nbsp;" : ""}
+
+    ${showBoxes ? `
       <b>Boxes:</b> ${sectionBoxes.toLocaleString("en-US")}
-    </p>
+    ` : ""}
+
+  </p>
+` : ""}
 
     ${sectionTable.outerHTML}
   `;
@@ -668,8 +728,13 @@ Commodity: ${selectedCommodity
   ? commodityNames[selectedCommodity] || selectedCommodity
   : "All Commodities"}<br>
 QC Recommendation: ${recommendationFilter?.value || "All Recommendations"}<br>
-        Priority Inventory: ${totalBoxes.toLocaleString("en-US")} boxes<br>
-        Pallets: ${uniquePushPallets.size}<br>
+        ${showBoxes ? `
+  Priority Inventory: ${totalBoxes.toLocaleString("en-US")} boxes<br>
+` : ""}
+
+${showPallets ? `
+  Pallets: ${uniquePushPallets.size}<br>
+` : ""}
         Growers: ${growers.size}<br>
 
         <p>We recommend reviewing these items for priority movement,
@@ -784,6 +849,17 @@ commodityFilter?.addEventListener(
   "change",
   renderPushItemsReport
 );
+
+// 🫘 PUSH ITEMS — VISIBILITY EVENTS
+
+["pushShowPallets", "pushShowBoxes"].forEach(id => {
+
+  document.getElementById(id)?.addEventListener(
+    "change",
+    renderPushItemsReport
+  );
+
+});
 
 // 🫘 PUSH ITEMS — INITIAL RENDER
 renderPushItemsReport();
