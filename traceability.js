@@ -51,7 +51,34 @@ if (module === "push-items") {
     background:white;
     font-size:14px;
   ">
-    <option value="">All Commodities</option>
+        <option value="">All Commodities</option>
+  </select>
+
+  <!-- 🫘 QUALITY INTELLIGENCE — RECOMMENDATION FILTER -->
+
+  <label for="pushRecommendationFilter"
+    style="display:block; font-weight:600; margin-top:16px; margin-bottom:8px;">
+    QC Recommendation
+  </label>
+
+  <select id="pushRecommendationFilter" style="
+    min-width:220px;
+    padding:12px;
+    border:1px solid #cbd5e1;
+    border-radius:10px;
+    background:white;
+    font-size:14px;
+  ">
+    <option value="">All Recommendations</option>
+<option value="Push item">🔴 Push Item</option>
+<option value="Repack">Repack</option>
+<option value="Easy Landing">Easy Landing</option>
+<option value="Consignment">Consignment</option>
+<option value="Disposal">Disposal</option>
+<option value="Priority Movement">Priority Movement</option>
+<option value="Pending Evaluation">Pending Evaluation</option>
+<option value="Exclude from Report">Excluded Items</option>
+<option value="all">All Items — Including Excluded</option>
   </select>
 
 </div>
@@ -109,6 +136,67 @@ if (commodityFilter) {
   });
 }
 
+// 🫘 QUALITY INTELLIGENCE — QC RECOMMENDATIONS
+
+const recommendationOptions = [
+  "Pending Evaluation",
+  "Push Item",
+  "Repack",
+  "Easy Landing",
+  "Consignment",
+  "Disposal",
+  "Priority Movement",
+  "Exclude from Report"
+];
+
+const recommendationFilter = document.getElementById(
+  "pushRecommendationFilter"
+);
+
+const recommendationStorageKey =
+  "qcHubPushRecommendationsV1";
+
+let pushRecommendations = {};
+
+try {
+  pushRecommendations = JSON.parse(
+    localStorage.getItem(recommendationStorageKey) || "{}"
+  ) || {};
+} catch (error) {
+  console.error("Recommendation recovery error:", error);
+}
+
+const pushGroupFields = [
+  "location",
+  "commodity",
+  "grower",
+  "variety",
+  "gs1lot",
+  "size",
+  "package"
+];
+
+function getPushGroupKey(row) {
+  return JSON.stringify(
+    pushGroupFields.map(field =>
+      String(row[field] ?? "").trim()
+    )
+  );
+}
+
+function getPushRecommendation(key) {
+  const value = pushRecommendations[key];
+
+  return recommendationOptions.includes(value)
+    ? value
+    : "Pending Evaluation";
+}
+
+recommendationFilter?.addEventListener(
+  "change",
+  renderPushItemsReport
+);
+
 function renderPushItemsReport() {
 // 🫘 PUSH ITEMS — DYNAMIC CONDITION 4 FILTER
 
@@ -153,7 +241,23 @@ const pushRows = rows.filter(r => {
     !selectedCommodity ||
     commodity === selectedCommodity;
 
-  return matchesCommodity && /^[A-D]4$/.test(score);
+  const selectedRecommendation =
+  recommendationFilter?.value || "";
+
+const recommendation =
+  getPushRecommendation(getPushGroupKey(r));
+
+const matchesRecommendation =
+  selectedRecommendation === "all" ||
+  (
+    selectedRecommendation === ""
+      ? recommendation !== "Exclude from Report"
+      : recommendation === selectedRecommendation
+  );
+
+return matchesCommodity &&
+  /^[A-D]4$/.test(score) &&
+  matchesRecommendation;
 
 });
 
@@ -278,6 +382,7 @@ ${commodityRows.length > scoredRows.length ? `
         <th>Package</th>
         <th>Pallets</th>
         <th>Boxes</th>
+        <th>QC Recommendation</th>
       </tr>
     </thead>
 
@@ -297,6 +402,32 @@ ${commodityRows.length > scoredRows.length ? `
           <td style="font-weight:600; color:#dc2626;">
             ${group.totalBoxes.toLocaleString("en-US")}
           </td>
+          <td>
+  <select
+    class="pushRecommendationSelect"
+    data-group-key="${escapeHtml(JSON.stringify(group.values))}"
+    style="
+      min-width:175px;
+      padding:8px;
+      border:1px solid #cbd5e1;
+      border-radius:8px;
+      background:white;
+      font-size:13px;
+      cursor:pointer;
+    "
+  >
+    ${recommendationOptions.map(option => `
+      <option
+        value="${option}"
+        ${getPushRecommendation(JSON.stringify(group.values)) === option
+          ? "selected"
+          : ""}
+      >
+        ${option}
+      </option>
+    `).join("")}
+  </select>
+</td>
         </tr>
       `).join("")}
     </tbody>
@@ -306,7 +437,7 @@ ${commodityRows.length > scoredRows.length ? `
         <td colspan="8">Total Priority Inventory (Boxes)</td>
         <td style="color:#dc2626;">
           ${totalBoxes.toLocaleString("en-US")}
-        </td>
+        <td></td>
       </tr>
     </tfoot>
 
@@ -350,6 +481,36 @@ ${commodityRows.length > scoredRows.length ? `
 
     `;
 
+// 🫘 PUSH ITEMS — SAVE QC RECOMMENDATION
+
+dashboard.querySelectorAll(".pushRecommendationSelect")
+  .forEach(select => {
+
+    select.addEventListener("change", () => {
+
+      const key = select.dataset.groupKey;
+      const recommendation = select.value;
+
+      if (!recommendationOptions.includes(recommendation)) return;
+
+      pushRecommendations[key] = recommendation;
+
+      try {
+        localStorage.setItem(
+          recommendationStorageKey,
+          JSON.stringify(pushRecommendations)
+        );
+      } catch (error) {
+        console.error("Recommendation save error:", error);
+        alert("Recommendation could not be saved permanently.");
+      }
+
+      renderPushItemsReport();
+
+    });
+
+  });
+
 // 🫘 PUSH ITEMS — COPY FORMATTED EMAIL
 document.getElementById("pushItemsCopyEmailBtn")
   ?.addEventListener("click", async () => {
@@ -364,6 +525,38 @@ document.getElementById("pushItemsCopyEmailBtn")
     }
 
     const table = reportTable.cloneNode(true);
+
+// 🫘 PUSH ITEMS — EMAIL RECOMMENDATION TEXT
+
+const originalSelects = reportTable.querySelectorAll(
+  ".pushRecommendationSelect"
+);
+
+table.querySelectorAll(".pushRecommendationSelect")
+  .forEach((select, index) => {
+
+    const recommendation =
+      originalSelects[index]?.value || "Pending Evaluation";
+
+    const label = document.createElement("span");
+
+    label.textContent = recommendation;
+    label.style.fontWeight = "600";
+
+    const colors = {
+      "Pending Evaluation": "#64748b",
+      "Repack": "#d97706",
+      "Easy Landing": "#16a34a",
+      "Consignment": "#2563eb",
+      "Disposal": "#dc2626"
+    };
+
+    label.style.color =
+      colors[recommendation] || "#334155";
+
+    select.replaceWith(label);
+
+  });
 
     table.style.cssText = `
       border-collapse:collapse;
@@ -383,6 +576,85 @@ document.getElementById("pushItemsCopyEmailBtn")
       cell.style.fontWeight = "bold";
     });
 
+// 🫘 PUSH ITEMS — GROUPED EXECUTIVE EMAIL
+
+const emailSections = [
+  { name: "Push Item", color: "#dc2626" },
+  { name: "Repack", color: "#d97706" },
+  { name: "Easy Landing", color: "#16a34a" },
+  { name: "Consignment", color: "#2563eb" },
+  { name: "Disposal", color: "#991b1b" },
+  { name: "Priority Movement", color: "#475569" },
+  { name: "Pending Evaluation", color: "#64748b" },
+  { name: "Exclude from Report", color: "#64748b" }
+];
+
+const groupedEmailTables = emailSections.map(section => {
+
+  const sectionGroups = pushSummary.filter(group =>
+    getPushRecommendation(
+      JSON.stringify(group.values)
+    ) === section.name
+  );
+
+  if (!sectionGroups.length) return "";
+
+  const sectionBoxes = sectionGroups.reduce(
+    (sum, group) => sum + group.totalBoxes,
+    0
+  );
+
+  const sectionPallets = new Set(
+    sectionGroups.flatMap(group => [...group.pallets])
+  ).size;
+
+  const sectionTable = table.cloneNode(true);
+
+  const sectionBody = sectionTable.querySelector("tbody");
+
+  [...sectionBody.rows].forEach(row => {
+
+    const recommendation =
+      row.cells[row.cells.length - 1].textContent.trim();
+
+    if (recommendation !== section.name) {
+      row.remove();
+    }
+
+  });
+
+  const sectionFooter =
+    sectionTable.querySelector("tfoot tr");
+
+  if (sectionFooter) {
+    sectionFooter.cells[0].textContent =
+      `Total ${section.name} (Boxes)`;
+
+    sectionFooter.cells[1].textContent =
+      sectionBoxes.toLocaleString("en-US");
+  }
+
+  return `
+    <h3 style="
+      color:${section.color};
+      margin-top:28px;
+      margin-bottom:8px;
+      font-size:16px;
+    ">
+      ${section.name.toUpperCase()}
+    </h3>
+
+    <p style="margin:6px 0 14px;">
+      <b>Pallets:</b> ${sectionPallets.toLocaleString("en-US")}
+      &nbsp; | &nbsp;
+      <b>Boxes:</b> ${sectionBoxes.toLocaleString("en-US")}
+    </p>
+
+    ${sectionTable.outerHTML}
+  `;
+
+}).join("");
+
     const html = `
       <div style="font-family:Arial,sans-serif;font-size:13px;">
 
@@ -392,6 +664,10 @@ document.getElementById("pushItemsCopyEmailBtn")
         summary, based on available QC scores and Famous inventory.</p>
 
         <p><b>Overall Summary:</b><br>
+Commodity: ${selectedCommodity
+  ? commodityNames[selectedCommodity] || selectedCommodity
+  : "All Commodities"}<br>
+QC Recommendation: ${recommendationFilter?.value || "All Recommendations"}<br>
         Priority Inventory: ${totalBoxes.toLocaleString("en-US")} boxes<br>
         Pallets: ${uniquePushPallets.size}<br>
         Growers: ${growers.size}<br>
@@ -401,7 +677,7 @@ document.getElementById("pushItemsCopyEmailBtn")
 
         <p><b>Priority Inventory Details:</b></p>
 
-        ${table.outerHTML}
+        ${groupedEmailTables}
 
         <p>Thank you.</p>
 
@@ -427,6 +703,7 @@ document.getElementById("pushItemsCopyEmailBtn")
   });
 
 // 🫘 PUSH ITEMS — CREATE EMAIL
+
 document.getElementById("pushItemsEmailBtn")
   ?.addEventListener("click", () => {
 
@@ -437,43 +714,10 @@ document.getElementById("pushItemsEmailBtn")
       year: "numeric"
     });
 
-const commodityLabel = selectedCommodity
-  ? (commodityNames[selectedCommodity] || selectedCommodity)
-      .replace(/^[^\p{L}\p{N}]+/u, "").trim()
-  : "All Commodities";
-
-const subject = `QC Priority Inventory – ${commodityLabel} | ${reportDate}`;
-
-const uniquePushLots = new Set(
-  pushRows
-    .map(r => String(r.gs1lot ?? "").trim())
-    .filter(Boolean)
-);
-
-    const body = [
-      "Good afternoon team,",
-      "",
-`Please find below the current priority inventory summary for ${commodityLabel.toLowerCase()}, based on the available QC scores and Famous inventory.`,
-      "",
-      "Overall Summary:",
-      `• Priority Inventory: ${totalBoxes.toLocaleString("en-US")} boxes`,
-      `• Pallets: ${uniquePushPallets.size}`,
-      `• Growers: ${growers.size}`,
-      `• GS1 Lots: ${uniquePushLots.size}`,
-      "",
-      "We recommend reviewing these items for priority movement, subject to QC/QA disposition and customer specifications.",
-      "",
-"Priority Inventory Details:",
-"",
-...pushSummary.map(group =>
-  `${group.values[2]}  |  ${group.values[3]}  |  GS1 Lot: ${group.values[4]}  |  Size: ${group.values[5]}  |  ${group.values[6]}  |  ${group.totalBoxes.toLocaleString("en-US")} boxes`
-).join("\n\n").split("\n"),
-      "",
-      "Thank you."
-    ].join("\n");
+    const subject = `QC Priority Inventory – ${reportDate}`;
 
     window.location.href =
-      `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      `mailto:?subject=${encodeURIComponent(subject)}`;
 
   });
 
