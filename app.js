@@ -4724,12 +4724,62 @@ const tempRecorderCount = visibleHistoryLines.filter(
   x => String(x.condition || "").trim().toLowerCase() === "temp recorder"
 ).length;
 
+// 🫘 ARRIVALS — SAFE PALLET NUMBER NORMALIZATION
+
+function normalizeArrivalPallet(value) {
+
+  const pallet = String(value ?? "").trim();
+
+  if (/^\d+$/.test(pallet)) {
+    return pallet.replace(/^0+(?=\d)/, "");
+  }
+
+  return pallet;
+}
+
 // 🫘 HISTORY — PALLETS BASED ON VISIBLE VARIETY
 const manifestPalletNumbers = new Set(
   (visibleHistoryLines || [])
     .map(line => String(line.pallet_number || "").trim())
     .filter(Boolean)
 );
+
+// 🫘 ARRIVALS — NORMALIZED PALLET MATCHING
+
+const normalizedManifestPallets = new Map();
+
+manifestPalletNumbers.forEach(pallet => {
+
+  const key = normalizeArrivalPallet(pallet);
+
+  if (!normalizedManifestPallets.has(key)) {
+    normalizedManifestPallets.set(key, []);
+  }
+
+  normalizedManifestPallets.get(key).push(pallet);
+
+});
+
+function resolveArrivalPallet(value) {
+
+  const original = String(value ?? "").trim();
+
+  if (!original) return "";
+
+  // Prefer exact matches
+  if (manifestPalletNumbers.has(original)) {
+    return original;
+  }
+
+  const matches =
+    normalizedManifestPallets.get(
+      normalizeArrivalPallet(original)
+    ) || [];
+
+  // Accept only unambiguous normalized matches
+  return matches.length === 1 ? matches[0] : "";
+
+}
 
 const inspectedPalletNumbers = new Set(
   (inspectionSamples || [])
@@ -4739,11 +4789,9 @@ const inspectedPalletNumbers = new Set(
       ).toLowerCase() === "inbound"
     )
     .map(sample =>
-      String(sample.pallet_number || "").trim()
+      resolveArrivalPallet(sample.pallet_number)
     )
-    .filter(pallet =>
-      pallet && manifestPalletNumbers.has(pallet)
-    )
+    .filter(Boolean)
 );
 
 const manifestPalletCount = manifestPalletNumbers.size;
@@ -4770,7 +4818,7 @@ const inspectionByPallet = {};
   )
   .forEach(sample => {
     const palletNumber =
-      String(sample.pallet_number || "").trim();
+  resolveArrivalPallet(sample.pallet_number);
 
     if (!palletNumber) return;
 
