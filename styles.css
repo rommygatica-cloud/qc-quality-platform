@@ -1745,3 +1745,54 @@ canvas{
     cursor: pointer;
   }
 }
+
+/* 🫘 LIVE ARRIVALS — ADVANCED FILTERS */
+
+#liveArrivalFilters {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+}
+
+#liveArrivalFilters label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  margin-bottom: 6px;
+}
+
+#liveArrivalFilters select,
+#liveArrivalFilters input[type="date"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #334155;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+#liveArrivalFilters select:hover,
+#liveArrivalFilters input[type="date"]:hover {
+  border-color: #94a3b8;
+}
+
+#liveArrivalFilters select:focus,
+#liveArrivalFilters input[type="date"]:focus {
+  outline: none;
+  border-color: var(--primary, #d4a017);
+  box-shadow: 0 0 0 3px rgba(212, 160, 23, 0.12);
+}
+
+#clearLiveArrivalFilters {
+  font-size: 12px;
+  padding: 8px 14px;
+  border-radius: 8px;
+}

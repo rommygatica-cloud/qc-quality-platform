@@ -3470,6 +3470,98 @@ function openInboundModule(module) {
   >
 
 </div>
+${!isHistory ? `
+<!-- 🫘 LIVE ARRIVALS — ADVANCED FILTERS -->
+
+<div id="liveArrivalFilters"
+     class="qaPanel"
+     style="margin-bottom:18px; padding:16px;">
+
+  <div style="
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    margin-bottom:14px;
+  ">
+
+    <h3 style="margin:0;">🔎 Arrival Filters</h3>
+
+    <button
+      type="button"
+      id="clearLiveArrivalFilters"
+      class="secondaryBtn">
+      Clear Filters
+    </button>
+
+  </div>
+
+  <div style="
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+    gap:12px;
+  ">
+
+    <div>
+      <label for="liveWarehouseFilter">Warehouse</label>
+      <select id="liveWarehouseFilter" style="width:100%;">
+        <option value="">All Warehouses</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="liveCommodityFilter">Commodity</label>
+      <select id="liveCommodityFilter" style="width:100%;">
+        <option value="">All Commodities</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="liveGrowerFilter">Grower</label>
+      <select id="liveGrowerFilter" style="width:100%;">
+        <option value="">All Growers</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="liveVarietyFilter">Variety</label>
+      <select id="liveVarietyFilter" style="width:100%;">
+        <option value="">All Varieties</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="liveOriginFilter">Origin</label>
+      <select id="liveOriginFilter" style="width:100%;">
+        <option value="">All Origins</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="liveStatusFilter">Status</label>
+      <select id="liveStatusFilter" style="width:100%;">
+        <option value="">All Statuses</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="livePriorityFilter">Priority</label>
+      <select id="livePriorityFilter" style="width:100%;">
+        <option value="">All Priorities</option>
+      </select>
+    </div>
+
+    <div>
+      <label for="liveWarehouseEtaFilter">Warehouse ETA</label>
+      <input
+        type="date"
+        id="liveWarehouseEtaFilter"
+        style="width:100%;">
+    </div>
+
+  </div>
+
+</div>
+` : ""}
 ${isHistory ? `
   <!-- 🫘 ARRIVALS HISTORY — CUSTOMIZE VIEW -->
   <div id="historyCustomizeView" class="qaPanel" style="margin-bottom:20px;">
@@ -3588,7 +3680,47 @@ $("arrivalSearch")?.addEventListener("input", () => {
   console.log("Typing search:", $("arrivalSearch").value);
   loadInboundArrivals();
 });
+// 🫘 LIVE ARRIVALS — FILTER EVENTS
 
+const liveFilterIds = [
+  "liveWarehouseFilter",
+  "liveCommodityFilter",
+  "liveGrowerFilter",
+  "liveVarietyFilter",
+  "liveOriginFilter",
+  "liveStatusFilter",
+  "livePriorityFilter",
+  "liveWarehouseEtaFilter"
+];
+
+liveFilterIds.forEach(id => {
+
+  $(id)?.addEventListener("change", () => {
+    expandedArrivalId = null;
+    loadInboundArrivals();
+  });
+
+});
+
+// 🫘 LIVE ARRIVALS — CLEAR ALL FILTERS
+
+$("clearLiveArrivalFilters")?.addEventListener("click", () => {
+
+  liveFilterIds.forEach(id => {
+    const element = $(id);
+    if (element) element.value = "";
+  });
+
+  if ($("arrivalSearch")) {
+    $("arrivalSearch").value = "";
+  }
+
+  currentArrivalHealthFilter = "all";
+  expandedArrivalId = null;
+
+  loadInboundArrivals();
+
+});
 return;
   }
   if (module === "inspections") {
@@ -4389,6 +4521,14 @@ function renderArrivalHealthSummary(list) {
     counts.today++;
   }
 
+    // TOMORROW: count only scheduled Warehouse ETA
+  if (
+    r.warehouse_eta &&
+    getEtaHealth(r.warehouse_eta) === "tomorrow"
+  ) {
+    counts.tomorrow++;
+  }
+
   // Keep Need Attention logic unchanged
   if (isArrivalAttention(r)) {
     counts.delayed++;
@@ -4397,11 +4537,8 @@ function renderArrivalHealthSummary(list) {
 
   const health = getEtaHealth(r.warehouse_eta || r.eta);
 
-  if (
-    health === "tomorrow" ||
-    health === "upcoming"
-  ) {
-    counts[health]++;
+    if (health === "upcoming") {
+    counts.upcoming++;
   }
 });
 
@@ -5086,7 +5223,9 @@ ${isHistoricalView && inspectedPalletCount > 0 ? `
               <th>Variety</th>
               <th>Subgrower</th>
               <th>Pack Date</th>
-              <th>Pack Date Verification</th>
+              ${isHistoricalView ? `
+  <th>Pack Date Verification</th>
+` : ""}
               <th>Pack</th>
               <th>Size</th>
               <th>Pallets</th>
@@ -5094,7 +5233,9 @@ ${isHistoricalView && inspectedPalletCount > 0 ? `
               <th>Pallet Numbers</th>
               <th>Label</th>
               <th>Condition</th>
-              <th>Walmart Scan</th>
+              ${isHistoricalView ? `
+  <th>Walmart Scan</th>
+` : ""}
               </tr>
               </thead>
             <tbody>
@@ -5105,6 +5246,7 @@ ${isHistoricalView && inspectedPalletCount > 0 ? `
                   <td>${x.variety || "-"}</td>
                   <td>${x.subgrower || "-"}</td>
                   <td>${x.pack_date || "-"}</td>
+                  ${isHistoricalView ? `
                   <td>
                   <span
 style="font-weight:600; cursor:pointer; text-decoration:underline;
@@ -5119,6 +5261,7 @@ ${x.pack_date_verification?.result === "Match"
 : "🟡 Pending"}
 </span>
                   </td>
+                  ` : ""}
                   <td>${x.pack_style || "-"}</td>
                   <td>${x.size || "-"}</td>
                   <td>${x.pallets}</td>
@@ -5160,6 +5303,7 @@ ${x.pack_date_verification?.result === "Match"
       : (x.condition || "-")
   }
 </td>
+${isHistoricalView ? `
 <td>
   ${!x.walmart_scan_required
     ? `<span style="color:#94a3b8; font-weight:500;">N/A</span>`
@@ -5178,6 +5322,7 @@ ${x.pack_date_verification?.result === "Match"
       </span>
     `}
 </td>
+` : ""}
   </tr>
   `).join("")}
   </tbody>
@@ -5743,7 +5888,114 @@ const sortedData = data.sort((a, b) => {
 });
 
 renderArrivalHealthSummary(sortedData);
+// 🫘 LIVE ARRIVALS — POPULATE FILTER OPTIONS
 
+if (currentArrivalView === "live") {
+
+  const splitFilterValues = value =>
+    String(value || "")
+      .split(",")
+      .map(v => v.trim())
+      .filter(Boolean);
+
+  const getManifestValues = (r, field) => {
+
+    const lines = linesByContainerId[r.id] || [];
+
+    const values = lines.flatMap(line =>
+      splitFilterValues(line[field])
+    );
+
+    return values.length
+      ? values
+      : splitFilterValues(r[field]);
+
+  };
+
+  const populateLiveFilter = (id, values, defaultLabel) => {
+
+    const select = $(id);
+
+    if (!select) return;
+
+    const previousValue = select.value;
+
+    const unique = [...new Set(
+      values.map(v => String(v || "").trim())
+        .filter(Boolean)
+    )].sort((a, b) => a.localeCompare(b));
+
+    select.innerHTML =
+      `<option value="">${defaultLabel}</option>` +
+      unique.map(value =>
+        `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`
+      ).join("");
+
+    select.value = unique.includes(previousValue)
+      ? previousValue
+      : "";
+
+  };
+
+// 🫘 FILTER DEPENDENCY — COMMODITY
+
+const selectedLiveCommodity =
+  $("liveCommodityFilter")?.value || "";
+
+const commodityScopedData = sortedData.filter(r =>
+  !selectedLiveCommodity ||
+  getManifestValues(r, "commodity").some(value =>
+    value.toLowerCase() === selectedLiveCommodity.toLowerCase()
+  )
+);
+
+  populateLiveFilter(
+    "liveWarehouseFilter",
+    sortedData.map(r => r.warehouse),
+    "All Warehouses"
+  );
+
+  populateLiveFilter(
+    "liveCommodityFilter",
+    sortedData.flatMap(r => getManifestValues(r, "commodity")),
+    "All Commodities"
+  );
+
+  populateLiveFilter(
+  "liveGrowerFilter",
+  commodityScopedData.map(r => r.grower),
+  "All Growers"
+);
+
+populateLiveFilter(
+  "liveVarietyFilter",
+  commodityScopedData.flatMap(r => getManifestValues(r, "variety")),
+  "All Varieties"
+);
+
+  populateLiveFilter(
+    "liveOriginFilter",
+    sortedData.map(r => r.origin),
+    "All Origins"
+  );
+
+  populateLiveFilter(
+    "liveStatusFilter",
+    sortedData.map(r => r.status),
+    "All Statuses"
+  );
+
+  populateLiveFilter(
+    "livePriorityFilter",
+    sortedData.map(r =>
+      !r.priority || r.priority === "High"
+        ? "Normal"
+        : r.priority
+    ),
+    "All Priorities"
+  );
+
+}
 
 console.log("🕵️ AVENGERS FILTER:", {
   filter: currentArrivalHealthFilter,
@@ -5765,6 +6017,12 @@ const healthFilteredData =
 if (currentArrivalHealthFilter === "today") {
   return Boolean(r.warehouse_eta) &&
          getEtaHealth(r.warehouse_eta) === "today";
+}
+// 🫘 TOMORROW — ONLY SCHEDULED WAREHOUSE ETA
+
+if (currentArrivalHealthFilter === "tomorrow") {
+  return Boolean(r.warehouse_eta) &&
+         getEtaHealth(r.warehouse_eta) === "tomorrow";
 }
         return getEtaHealth(r.warehouse_eta || r.eta) === currentArrivalHealthFilter;
       });
@@ -5875,7 +6133,60 @@ return matchesYear &&
       })
     : healthFilteredData;
 
-const tableData = historyDateFilteredData.filter(r => {
+// 🫘 LIVE ARRIVALS — APPLY ADVANCED FILTERS
+
+const liveFilteredData = currentArrivalView === "live"
+  ? historyDateFilteredData.filter(r => {
+
+      const lines = linesByContainerId[r.id] || [];
+
+      const normalize = value =>
+        String(value || "").trim().toLowerCase();
+
+      const matchesField = (id, value) => {
+        const selected = normalize($(id)?.value);
+        return !selected || normalize(value) === selected;
+      };
+
+      const matchesManifest = (id, field) => {
+
+        const selected = normalize($(id)?.value);
+
+        if (!selected) return true;
+
+        const values = lines
+          .flatMap(line => String(line[field] || "").split(","))
+          .map(normalize)
+          .filter(Boolean);
+
+        const available = values.length
+          ? values
+          : String(r[field] || "").split(",").map(normalize);
+
+        return available.includes(selected);
+
+      };
+
+      const priority =
+        !r.priority || r.priority === "High"
+          ? "Normal"
+          : r.priority;
+
+      return (
+        matchesField("liveWarehouseFilter", r.warehouse) &&
+        matchesManifest("liveCommodityFilter", "commodity") &&
+        matchesField("liveGrowerFilter", r.grower) &&
+        matchesManifest("liveVarietyFilter", "variety") &&
+        matchesField("liveOriginFilter", r.origin) &&
+        matchesField("liveStatusFilter", r.status) &&
+        matchesField("livePriorityFilter", priority) &&
+        matchesField("liveWarehouseEtaFilter", r.warehouse_eta)
+      );
+
+    })
+  : historyDateFilteredData;
+
+const tableData = liveFilteredData.filter(r => {
   const lines = linesByContainerId[r.id] || [];
   if (r.container === "SUDU8234302") {
   console.log("🔎 SHERLOCK RENDER:", {
