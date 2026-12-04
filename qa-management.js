@@ -12,11 +12,19 @@ window.openQAModule = function (module) {
   content.innerHTML = "";
 
   if (module === "inventory") {
-    window.openQAManagement();
-    return;
-  }
+  window.openQAManagement();
+  return;
+}
+
+// 🫘 QA MANAGEMENT — QUALITY HISTORY
+
+if (module === "history") {
+  window.openQAQualityHistory();
+  return;
+}
 
 // 🫘 QA MANAGEMENT — REINSPECTION SETTINGS
+
 if (module === "settings") {
   window.openQAReinspectionSettings();
   return;
@@ -1538,6 +1546,185 @@ const parseQCScore = value => {
 
 };
 
+// 🫘 QA MANAGEMENT — LOAD PTFQC HOLD HISTORY
+
+let ptfqcHoldHistory = [];
+let ptfqcHoldLoadFailed = false;
+
+if (hasPermission("ptfqc_holds.view")) {
+
+  const pageSize = 500;
+  let offset = 0;
+
+  while (true) {
+
+    const { data, error } = await supabaseClient
+      .from("ptfqc_holds")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, offset + pageSize - 1);
+
+    if (error) {
+
+      ptfqcHoldLoadFailed = true;
+      ptfqcHoldHistory = [];
+
+      console.error(
+        "❌ PTFQC HOLD HISTORY — LOAD ERROR:",
+        error
+      );
+
+      break;
+    }
+
+    const records = data || [];
+
+    ptfqcHoldHistory.push(...records);
+
+    if (records.length < pageSize) break;
+
+    offset += pageSize;
+
+  }
+
+} else {
+
+  ptfqcHoldLoadFailed = true;
+
+}
+
+console.log(
+  "🫘 PTFQC — HISTORY RECORDS:",
+  ptfqcHoldHistory.length
+);
+
+// 🫘 PTFQC — IDENTIFY ACTIVE HOLDS
+
+const ptfqcReleasedHoldIds = new Set(
+  ptfqcHoldHistory
+    .filter(record => record.action === "RELEASE")
+    .map(record => record.released_hold_id)
+    .filter(Boolean)
+);
+
+const ptfqcActiveHolds = ptfqcHoldHistory.filter(
+  record =>
+    record.action === "HOLD" &&
+    !ptfqcReleasedHoldIds.has(record.id)
+);
+
+console.log(
+  "🫘 PTFQC — ACTIVE HOLDS:",
+  ptfqcActiveHolds.length
+);
+
+console.table(ptfqcActiveHolds);
+
+// 🫘 PTFQC — ACTIVE HOLD INDEX
+
+const getPTFQCHoldKey = (
+  location, po, lot, commodity, grower, variety, pallet
+) => JSON.stringify(
+  [location, po, lot, commodity, grower, variety, pallet]
+    .map(value => String(value ?? "").trim())
+);
+
+const ptfqcActiveHoldIndex = new Map(
+  ptfqcActiveHolds.map(hold => [
+    getPTFQCHoldKey(
+      hold.location,
+      hold.po,
+      hold.gs1_lot,
+      hold.commodity,
+      hold.grower,
+      hold.variety,
+      hold.pallet_number
+    ),
+    hold
+  ])
+);
+
+console.log(
+  "🫘 PTFQC — INDEXED ACTIVE HOLDS:",
+  ptfqcActiveHoldIndex.size
+);
+
+// 🫘 PTFQC — ASSOCIATE ACTIVE HOLDS TO INVENTORY
+
+inventoryRows.forEach(row => {
+
+  const key = getPTFQCHoldKey(
+    row.location,
+    row.lot,
+    row.gs1lot,
+    row.commodity,
+    row.grower,
+    row.variety,
+    row.pallet
+  );
+
+  row.ptfqcActiveHold =
+    ptfqcActiveHoldIndex.get(key) || null;
+
+  row.ptfqcHoldStatus = ptfqcHoldLoadFailed
+    ? "UNKNOWN"
+    : row.ptfqcActiveHold
+      ? "HOLD"
+      : "NO_ACTIVE_HOLD";
+
+});
+
+console.log(
+  "🫘 PTFQC — INVENTORY ROWS ON HOLD:",
+  inventoryRows.filter(
+    row => row.ptfqcHoldStatus === "HOLD"
+  ).length
+);
+
+// 🫘 PTFQC — HOLD SUMMARY BY LOT
+
+groupedInventory.forEach(group => {
+
+  const uniquePallets = new Map();
+
+  group.rows.forEach(row => {
+
+    const key = getPTFQCHoldKey(
+      row.location,
+      row.lot,
+      row.gs1lot,
+      row.commodity,
+      row.grower,
+      row.variety,
+      row.pallet
+    );
+
+    if (String(row.pallet ?? "").trim()) {
+      uniquePallets.set(key, row);
+    }
+
+  });
+
+  const pallets = [...uniquePallets.values()];
+
+  group.ptfqcTotalPallets = pallets.length;
+
+  group.ptfqcHeldPallets = pallets.filter(
+    row => row.ptfqcHoldStatus === "HOLD"
+  ).length;
+
+  group.ptfqcHoldStatus =
+    ptfqcHoldLoadFailed || !pallets.length
+      ? "UNKNOWN"
+      : group.ptfqcHeldPallets === 0
+        ? "NO_ACTIVE_HOLD"
+        : group.ptfqcHeldPallets === group.ptfqcTotalPallets
+          ? "FULL_HOLD"
+          : "PARTIAL_HOLD";
+
+});
+
 // 🫘 QA MANAGEMENT — DECOFRUT QC SCORES
 const qcRows = await loadDecofrutScoresFromSupabase();
 
@@ -1748,15 +1935,37 @@ ${canValidateInspections ? `
         </p>
       </div>
 
-    <div style="display:flex; justify-content:flex-end; margin-bottom:16px;">
-    <button
+    <!-- 🫘 QA MANAGEMENT — OPERATIONAL ACTIONS -->
+<div style="
+  display:flex;
+  justify-content:flex-end;
+  flex-wrap:wrap;
+  gap:12px;
+  margin-bottom:16px;
+">
+
+  <button
+    type="button"
+    class="secondaryBtn"
+    id="qaManageHoldBtn">
+    🛑 Manage Hold
+  </button>
+
+  <button
+    type="button"
+    class="secondaryBtn"
+    id="qaDoorCheckBtn">
+    📝 Record QC Evaluation
+  </button>
+
+  <button
     type="button"
     class="primaryBtn"
-    id="qaCreateReinspectionRequest"
-    >
+    id="qaCreateReinspectionRequest">
     📋 Create Reinspection Request
-    </button>
-    </div>
+  </button>
+
+</div>
 
         <div style="margin-bottom:18px;">
         <label for="qaLocationFilter" style="font-weight:600;">
@@ -1834,7 +2043,37 @@ ${canValidateInspections ? `
       <td>${escapeHtml(group.commodity)}</td>
       <td>${escapeHtml(group.variety)}</td>
       <td>${escapeHtml(group.grower)}</td>
-      <td>${group.pallets.size} pallets</td>
+      <td>
+  ${group.pallets.size} pallets
+
+  ${group.ptfqcHoldStatus === "FULL_HOLD" ? `
+    <div style="
+      margin-top:5px;
+      color:#dc2626;
+      font-size:12px;
+      font-weight:600;
+    ">
+      🔴 Full Hold (${group.ptfqcHeldPallets}/${group.ptfqcTotalPallets})
+    </div>
+  ` : group.ptfqcHoldStatus === "PARTIAL_HOLD" ? `
+    <div style="
+      margin-top:5px;
+      color:#d97706;
+      font-size:12px;
+      font-weight:600;
+    ">
+      🟠 Partial Hold (${group.ptfqcHeldPallets}/${group.ptfqcTotalPallets})
+    </div>
+  ` : group.ptfqcHoldStatus === "UNKNOWN" ? `
+    <div style="
+      margin-top:5px;
+      color:#64748b;
+      font-size:12px;
+    ">
+      ⚪ Hold Status Unknown
+    </div>
+  ` : ""}
+</td>
       <td>${Math.max(...group.rows.map(r => Number(getInventoryAgeing(r.receivingdate)) || 0))} days</td>
       <td>
   <span title="${group.qcCoverage} inventory records with QC score">
@@ -2023,7 +2262,32 @@ ${canValidateInspections ? `
     data-group-index="${index}"
     >
     </td>
-              <td>${escapeHtml(r.pallet)}</td>
+              <td>
+  ${escapeHtml(r.pallet)}
+
+  ${r.ptfqcHoldStatus === "HOLD" ? `
+    <div
+      title="${escapeHtml(
+        r.ptfqcActiveHold?.reason || ""
+      )}"
+      style="
+        margin-top:5px;
+        color:#dc2626;
+        font-size:12px;
+        font-weight:600;
+      ">
+      🔴 PTFQC Hold
+    </div>
+  ` : r.ptfqcHoldStatus === "UNKNOWN" ? `
+    <div style="
+      margin-top:5px;
+      color:#64748b;
+      font-size:12px;
+    ">
+      ⚪ Hold Status Unknown
+    </div>
+  ` : ""}
+</td>
               <td>${escapeHtml(r.size)}</td>
               <td>${escapeHtml(r.package)}</td>
               <td>${
@@ -2344,6 +2608,1039 @@ document.querySelectorAll(".qaFilterCard").forEach(card => {
 // Highlight current selection when QA loads
 updateQAFilterCardHighlight();
 
+// 🫘 QA MANAGEMENT — RECORD QC EVALUATION
+
+document.getElementById("qaDoorCheckBtn")
+  ?.addEventListener("click", () => {
+
+    if (!hasPermission("ptfqc_evaluations.create")) {
+      alert("You do not have permission to record QC evaluations.");
+      return;
+    }
+
+    if (!window.qaSelectedLocation) {
+      alert("Please select a specific Location.");
+      return;
+    }
+
+    const selectedLots = [
+      ...document.querySelectorAll(".qaReinspectionSelect:checked")
+    ];
+
+    const selectedPallets = [
+      ...document.querySelectorAll(".qaPalletSelect:checked")
+    ];
+
+    if (!selectedLots.length && !selectedPallets.length) {
+      alert("Please select a lot or individual pallets.");
+      return;
+    }
+
+    const groupIndexes = new Set(
+      [...selectedLots, ...selectedPallets].map(
+        item => Number(item.dataset.groupIndex)
+      )
+    );
+
+    if (groupIndexes.size !== 1) {
+      alert("Please select inventory from one lot per evaluation.");
+      return;
+    }
+
+    const groupIndex = [...groupIndexes][0];
+
+    const group = window.qaGroupedInventory?.[groupIndex];
+
+    if (!group) return;
+
+    const entireLot = selectedLots.length > 0;
+
+    const selectedPalletIds = new Set(
+      selectedPallets.map(item =>
+        String(item.dataset.palletId ?? "").trim()
+      )
+    );
+
+    const evaluationPalletMap = new Map();
+
+    group.rows.forEach(row => {
+
+      const pallet = String(row.pallet ?? "").trim();
+
+      if (!pallet) return;
+
+      if (
+        String(row.location ?? "").trim() !==
+        window.qaSelectedLocation
+      ) return;
+
+      if (!entireLot && !selectedPalletIds.has(pallet)) return;
+
+      if (!evaluationPalletMap.has(pallet)) {
+
+        evaluationPalletMap.set(pallet, {
+          pallet_number: pallet,
+          boxes: 0,
+          previous_qc_score:
+            String(row.qaQcScore || "").trim().toUpperCase(),
+          new_qc_score: null,
+          notes: ""
+        });
+
+      }
+
+      evaluationPalletMap.get(pallet).boxes +=
+        Number(row.boxes) || 0;
+
+    });
+
+    const evaluationPallets = [...evaluationPalletMap.values()];
+
+    if (!evaluationPallets.length) {
+      alert("No valid pallets found in the selection.");
+      return;
+    }
+
+    const evaluationContext = {
+
+      location: window.qaSelectedLocation,
+      po: String(group.po ?? "").trim(),
+      gs1_lot: String(group.lot ?? "").trim(),
+      commodity: String(group.commodity ?? "").trim(),
+      grower: String(group.grower ?? "").trim(),
+      variety: String(group.variety ?? "").trim(),
+
+      evaluation_scope: entireLot
+        ? "ENTIRE_LOT"
+        : "SELECTED_PALLETS",
+
+      total_pallets: evaluationPallets.length,
+
+      total_boxes: evaluationPallets.reduce(
+        (total, pallet) => total + pallet.boxes,
+        0
+      ),
+
+      pallets: evaluationPallets
+
+    };
+
+    console.log(
+      "🫘 PTFQC — EVALUATION CONTEXT:",
+      evaluationContext
+    );
+
+    console.table(evaluationPallets);
+
+    window.qaEvaluationContext = evaluationContext;
+
+    window.openPTFQCEvaluation(evaluationContext);
+
+  });
+
+// 🫘 QA MANAGEMENT — MANAGE HOLD
+document.getElementById("qaManageHoldBtn")
+  ?.addEventListener("click", () => {
+
+    if (!window.qaSelectedLocation) {
+      alert("Please select a specific Location before managing holds.");
+      document.getElementById("qaLocationFilter")?.focus();
+      return;
+    }
+
+    const selectedLots = [
+      ...document.querySelectorAll(".qaReinspectionSelect:checked")
+    ];
+
+    const selectedPallets = [
+      ...document.querySelectorAll(".qaPalletSelect:checked")
+    ];
+
+    if (!selectedLots.length && !selectedPallets.length) {
+      alert("Please select at least one lot or pallet.");
+      return;
+    }
+
+// 🫘 HOLD MANAGEMENT — PREVENT HIDDEN SELECTIONS
+
+const hiddenSelections = [
+  ...selectedLots,
+  ...selectedPallets
+].filter(checkbox => {
+
+  const groupRow = document.querySelector(
+    `.qaInventoryGroupRow[data-group-index="${checkbox.dataset.groupIndex}"]`
+  );
+
+  return !groupRow ||
+    getComputedStyle(groupRow).display === "none";
+
+});
+
+    console.log("🛑 HOLD MANAGEMENT — SELECTION", {
+      location: window.qaSelectedLocation,
+      selectedLots: selectedLots.length,
+      selectedPallets: selectedPallets.length
+    });
+
+// 🫘 HOLD MANAGEMENT — SELECTED LOT DETAILS
+const holdSelectedLots = selectedLots
+  .map(lot => {
+    const group = window.qaGroupedInventory?.[
+      Number(lot.dataset.groupIndex)
+    ];
+
+    if (!group) return null;
+
+    return {
+      location: window.qaSelectedLocation,
+      po: group.po,
+      gs1lot: group.lot,
+      commodity: group.commodity,
+      grower: group.grower,
+      variety: group.variety,
+      pallets: group.pallets.size,
+      boxes: group.boxes
+    };
+  })
+  .filter(Boolean);
+
+console.log("🛑 HOLD MANAGEMENT — LOT DETAILS");
+console.table(holdSelectedLots);
+// 🫘 HOLD MANAGEMENT — SELECTED PALLET DETAILS
+const holdSelectedPallets = selectedPallets
+  .map(pallet => {
+
+    const group = window.qaGroupedInventory?.[
+      Number(pallet.dataset.groupIndex)
+    ];
+
+    if (!group) return null;
+
+    const palletData = group.rows.find(r =>
+      String(r.pallet).trim() ===
+      String(pallet.dataset.palletId).trim()
+    );
+
+    if (!palletData) return null;
+
+    return {
+      location: palletData.location,
+      po: group.po,
+      gs1lot: group.lot,
+      commodity: group.commodity,
+      grower: group.grower,
+      variety: group.variety,
+      pallet: palletData.pallet,
+      size: palletData.size,
+      package: palletData.package,
+      poolId: palletData.vref,
+      boxes: palletData.boxes
+    };
+  })
+  .filter(Boolean);
+
+console.log("🛑 HOLD MANAGEMENT — PALLET DETAILS");
+console.table(holdSelectedPallets);
+
+// 🫘 HOLD MANAGEMENT — REMOVE OVERLAPPING SELECTIONS
+
+const holdUniquePallets = holdSelectedPallets.filter(pallet =>
+  !holdSelectedLots.some(lot =>
+    lot.location === pallet.location &&
+    lot.po === pallet.po &&
+    lot.gs1lot === pallet.gs1lot &&
+    lot.commodity === pallet.commodity &&
+    lot.grower === pallet.grower &&
+    lot.variety === pallet.variety
+  )
+);
+
+console.log("🛑 HOLD MANAGEMENT — FINAL SELECTION", {
+  location: window.qaSelectedLocation,
+  lots: holdSelectedLots.length,
+  individualPallets: holdUniquePallets.length,
+  overlappingSelections:
+    holdSelectedPallets.length - holdUniquePallets.length
+});
+// 🫘 HOLD MANAGEMENT — CONSOLIDATED PALLET SELECTION
+
+const holdPalletMap = new Map();
+
+const addHoldPallet = row => {
+
+  const pallet = String(row.pallet ?? "").trim();
+
+  if (!pallet) return;
+
+  const record = {
+    location: String(row.location ?? "").trim(),
+    po: String(row.lot ?? "").trim(),
+    gs1lot: String(row.gs1lot ?? "").trim(),
+    commodity: String(row.commodity ?? "").trim(),
+    grower: String(row.grower ?? "").trim(),
+    variety: String(row.variety ?? "").trim(),
+    pallet
+  };
+
+  const key = JSON.stringify(Object.values(record));
+
+  holdPalletMap.set(key, record);
+};
+
+// Include all pallets from selected lots
+selectedLots.forEach(lot => {
+
+  const group = window.qaGroupedInventory?.[
+    Number(lot.dataset.groupIndex)
+  ];
+
+  group?.rows.forEach(addHoldPallet);
+
+});
+
+// Include individually selected pallets
+selectedPallets.forEach(pallet => {
+
+  const group = window.qaGroupedInventory?.[
+    Number(pallet.dataset.groupIndex)
+  ];
+
+  group?.rows
+    .filter(row =>
+      String(row.pallet ?? "").trim() ===
+      String(pallet.dataset.palletId).trim()
+    )
+    .forEach(addHoldPallet);
+
+});
+
+const holdFinalPallets = [...holdPalletMap.values()];
+
+// 🫘 PTFQC — REQUIRED PALLET IDENTITY
+
+const holdInvalidIdentityPallets = holdFinalPallets.filter(
+  pallet =>
+    !pallet.location ||
+    !pallet.gs1lot ||
+    !pallet.commodity ||
+    !pallet.variety ||
+    !pallet.pallet
+);
+
+console.log(
+  "🫘 PTFQC — INVALID PALLET IDENTITY:",
+  holdInvalidIdentityPallets.length
+);
+
+console.table(holdInvalidIdentityPallets);
+
+// 🫘 PTFQC — MATCH ACTIVE HOLDS TO SELECTED PALLETS
+
+holdFinalPallets.forEach(pallet => {
+
+  pallet.activeHolds = ptfqcActiveHolds.filter(hold =>
+    hold.location === pallet.location &&
+    hold.po === pallet.po &&
+    hold.gs1_lot === pallet.gs1lot &&
+    hold.commodity === pallet.commodity &&
+    hold.grower === pallet.grower &&
+    hold.variety === pallet.variety &&
+    hold.pallet_number === pallet.pallet
+  );
+
+});
+
+const holdAlreadyBlockedPallets = holdFinalPallets.filter(
+  pallet => pallet.activeHolds.length > 0
+);
+
+console.log(
+  "🫘 PTFQC — SELECTED PALLETS WITH ACTIVE HOLDS:",
+  holdAlreadyBlockedPallets.length
+);
+
+console.table(holdAlreadyBlockedPallets);
+
+// 🫘 PTFQC — RELEASE ELIGIBILITY
+
+const holdReleasablePallets = holdFinalPallets.filter(
+  pallet => pallet.activeHolds.length === 1
+);
+
+const holdWithoutActiveHold = holdFinalPallets.filter(
+  pallet => pallet.activeHolds.length === 0
+);
+
+const holdAmbiguousReleasePallets = holdFinalPallets.filter(
+  pallet => pallet.activeHolds.length > 1
+);
+
+console.log("🫘 PTFQC — RELEASE ELIGIBILITY:", {
+  eligiblePallets: holdReleasablePallets.length,
+  withoutActiveHold: holdWithoutActiveHold.length,
+  ambiguousPallets: holdAmbiguousReleasePallets.length
+});
+
+// 🫘 PTFQC HOLD — NET BOXES BY PALLET
+
+holdFinalPallets.forEach(pallet => {
+
+  const matchingRows = inventoryRows.filter(row =>
+    String(row.location ?? "").trim() === pallet.location &&
+    String(row.lot ?? "").trim() === pallet.po &&
+    String(row.gs1lot ?? "").trim() === pallet.gs1lot &&
+    String(row.commodity ?? "").trim() === pallet.commodity &&
+    String(row.grower ?? "").trim() === pallet.grower &&
+    String(row.variety ?? "").trim() === pallet.variety &&
+    String(row.pallet ?? "").trim() === pallet.pallet
+  );
+
+  pallet.boxes = matchingRows.reduce(
+    (total, row) => total + (Number(row.boxes) || 0),
+    0
+  );
+
+});
+
+const holdTotalBoxes = holdFinalPallets.reduce(
+  (total, pallet) => total + pallet.boxes,
+  0
+);
+
+console.log("🫘 PTFQC — TOTAL NET BOXES:", holdTotalBoxes);
+// 🫘 PTFQC HOLD — NON-POSITIVE INVENTORY BALANCE
+
+const holdInvalidBalancePallets = holdFinalPallets.filter(
+  pallet => pallet.boxes <= 0
+);
+
+console.log(
+  "🫘 PTFQC — NON-POSITIVE BALANCE PALLETS:",
+  holdInvalidBalancePallets.length
+);
+
+console.table(holdInvalidBalancePallets);
+
+console.log("🛑 HOLD MANAGEMENT — CONSOLIDATED PALLETS");
+console.table(holdFinalPallets);
+
+console.log("🛑 TOTAL UNIQUE PALLETS:", holdFinalPallets.length);
+
+// 🫘 HOLD MANAGEMENT — OPEN MODAL
+
+document.getElementById("qaHoldModal")?.remove();
+
+const holdModal = document.createElement("div");
+
+holdModal.id = "qaHoldModal";
+
+holdModal.style.cssText = `
+  position:fixed;
+  inset:0;
+  background:rgba(15,23,42,0.65);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  z-index:9999;
+  padding:20px;
+`;
+
+holdModal.innerHTML = `
+  <div style="
+    background:white;
+    padding:24px;
+    border-radius:14px;
+    width:100%;
+    max-width:650px;
+    max-height:85vh;
+    overflow-y:auto;
+    box-sizing:border-box;
+  ">
+
+    <h2>🛑 Manage QC Hold</h2>
+
+    <p style="color:#64748b;">
+      Register or release a QC Hold.
+    </p>
+
+    <div style="
+      background:#f8fafc;
+      padding:16px;
+      border-radius:10px;
+      margin:18px 0;
+    ">
+
+      <strong>📍 Location:</strong>
+      ${escapeHtml(window.qaSelectedLocation)}
+
+      <br><br>
+
+      <strong>Selected Pallets:</strong>
+      ${holdFinalPallets.length}
+      <br><br>
+
+<strong>Total Boxes:</strong>
+${holdTotalBoxes.toLocaleString()}
+${hiddenSelections.length > 0 ? `
+  <div style="
+    margin-top:14px;
+    padding:12px;
+    background:#fff7ed;
+    border:1px solid #fdba74;
+    border-radius:8px;
+    color:#9a3412;
+    font-size:13px;
+  ">
+    ⚠️ Your selection includes lots or pallets hidden
+    by the current filters. Please review all
+    selected inventory before saving.
+  </div>
+` : ""}
+
+<br><br>
+
+<!-- 🫘 PTFQC HOLD — SELECTED PALLET DETAILS -->
+
+<details style="
+  margin-bottom:18px;
+  padding:12px;
+  background:white;
+  border:1px solid #cbd5e1;
+  border-radius:8px;
+">
+
+  <summary style="cursor:pointer;font-weight:600;">
+    📋 Review Selected Pallets (${holdFinalPallets.length})
+  </summary>
+
+  <div style="
+    margin-top:12px;
+    max-height:220px;
+    overflow-y:auto;
+    font-size:13px;
+  ">
+
+    ${holdFinalPallets.map(pallet => `
+      <div style="
+        padding:8px 4px;
+        border-bottom:1px solid #e2e8f0;
+      ">
+        <strong>${escapeHtml(pallet.pallet)}</strong>
+        | ${escapeHtml(pallet.gs1lot)}
+        | ${escapeHtml(pallet.grower)}
+        | ${escapeHtml(pallet.variety)}
+        | <strong>${pallet.boxes.toLocaleString()} boxes</strong>
+      </div>
+    `).join("")}
+
+  </div>
+
+</details>
+
+<strong>Selected Lots:</strong>
+
+<div style="margin-top:8px;font-size:14px;">
+  ${[...new Set(
+    holdFinalPallets.map(p =>
+      `${p.gs1lot} | ${p.grower} | ${p.variety}`
+    )
+  )].map(lot => `
+    <div style="padding:5px 0;">
+      📦 ${escapeHtml(lot)}
+    </div>
+  `).join("")}
+</div>
+
+    </div>
+
+    <label>
+      <strong>Action</strong>
+
+      <select id="qaHoldAction"
+        style="width:100%;padding:10px;margin-top:8px;">
+
+        <option value="HOLD">🔴 Place on Hold</option>
+        <option value="RELEASE">🟢 Release Hold</option>
+
+      </select>
+
+    </label>
+
+<!-- 🫘 PTFQC HOLD — RESPONSIBLE DEPARTMENT -->
+
+<div style="margin-top:20px;">
+
+  <label>
+    <strong>Department</strong>
+
+    <select
+      id="qaHoldDepartment"
+      style="width:100%;padding:10px;margin-top:8px;">
+
+      <option value="">Select department...</option>
+      <option value="QA">QA — Quality Assurance</option>
+      <option value="QC">QC — Quality Control</option>
+
+    </select>
+
+  </label>
+
+</div>
+
+    <!-- 🫘 HOLD MANAGEMENT — GENERAL INFORMATION -->
+
+<div style="
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:16px;
+  margin-top:20px;
+">
+
+  <label>
+    <strong>Date</strong>
+
+    <input
+      type="date"
+      id="qaHoldDate"
+      value="${new Date().toLocaleDateString("en-CA", {
+        timeZone: "America/New_York"
+      })}"
+      style="width:100%;padding:10px;margin-top:8px;box-sizing:border-box;">
+  </label>
+
+  <label>
+    <strong>Hold Order #</strong>
+
+    <input
+      type="text"
+      id="qaHoldOrderNumber"
+      placeholder="Optional"
+      style="width:100%;padding:10px;margin-top:8px;box-sizing:border-box;">
+  </label>
+
+</div>
+
+<!-- 🫘 HOLD MANAGEMENT — REASON AND COMMENTS -->
+
+<div style="margin-top:20px;">
+
+  <label>
+    <strong id="qaHoldReasonLabel">Hold Reason</strong>
+
+    <select
+      id="qaHoldReason"
+      style="width:100%;padding:10px;margin-top:8px;">
+
+      <option value="">Select a reason...</option>
+      <option value="Quality Issues">Quality Issues</option>
+      <option value="Condition Issues">Condition Issues</option>
+      <option value="Freeze Damage">Freeze Damage</option>
+      <option value="Temperature Issues">Temperature Issues</option>
+      <option value="Packaging Issues">Packaging Issues</option>
+      <option value="Labeling Issues">Labeling Issues</option>
+      <option value="Pending Inspection">Pending Inspection</option>
+      <option value="Pending Repack">Pending Repack</option>
+      <option value="Pending QA Decision">Pending QA Decision</option>
+      <option value="Other">Other</option>
+
+    </select>
+
+  </label>
+
+</div>
+
+<div style="margin-top:20px;">
+
+  <label>
+    <strong>QA Comments</strong>
+
+    <textarea
+      id="qaHoldComments"
+      rows="3"
+      placeholder="Enter additional details..."
+      style="
+        width:100%;
+        padding:12px;
+        margin-top:8px;
+        border:1px solid #cbd5e1;
+        border-radius:8px;
+        box-sizing:border-box;
+        resize:vertical;
+      "></textarea>
+
+  </label>
+
+</div>
+
+    <div style="
+      display:flex;
+      justify-content:flex-end;
+      gap:12px;
+      margin-top:24px;
+    ">
+
+      <button
+        type="button"
+        class="secondaryBtn"
+        id="qaCloseHoldModal">
+        Cancel
+      </button>
+
+      <button
+        type="button"
+        class="primaryBtn"
+        id="qaSaveHoldBtn"
+        disabled>
+        💾 Save
+      </button>
+
+    </div>
+
+  </div>
+`;
+
+document.body.appendChild(holdModal);
+
+// 🫘 HOLD MANAGEMENT — DYNAMIC ACTION REASONS
+
+const holdActionSelect = holdModal.querySelector("#qaHoldAction");
+const holdReasonSelect = holdModal.querySelector("#qaHoldReason");
+const holdReasonLabel = holdModal.querySelector("#qaHoldReasonLabel");
+
+const originalHoldOptions = holdReasonSelect.innerHTML;
+
+holdActionSelect.addEventListener("change", () => {
+
+  if (holdActionSelect.value === "RELEASE") {
+
+    holdReasonLabel.textContent = "Release Reason";
+
+    holdReasonSelect.innerHTML = `
+      <option value="">Select a reason...</option>
+      <option value="Repack Completed">Repack Completed</option>
+      <option value="Sorting Completed">Sorting Completed</option>
+      <option value="Reinspection Approved">Reinspection Approved</option>
+      <option value="Door Check Approved">Door Check Approved</option>
+      <option value="QA Approved">QA Approved</option>
+      <option value="Hold No Longer Required">Hold No Longer Required</option>
+      <option value="Other">Other</option>
+    `;
+
+  } else {
+
+    holdReasonLabel.textContent = "Hold Reason";
+
+    holdReasonSelect.innerHTML = originalHoldOptions;
+
+  }
+
+  holdReasonSelect.value = "";
+
+});
+
+// 🫘 HOLD MANAGEMENT — FORM VALIDATION
+
+const holdDepartmentSelect = holdModal.querySelector("#qaHoldDepartment");
+const holdOrderInput = holdModal.querySelector("#qaHoldOrderNumber");
+const holdDateInput = holdModal.querySelector("#qaHoldDate");
+const holdCommentsInput = holdModal.querySelector("#qaHoldComments");
+const holdSaveButton = holdModal.querySelector("#qaSaveHoldBtn");
+
+function validateHoldForm() {
+
+  const hasPallets = holdFinalPallets.length > 0;
+
+  const hasDate =
+    Boolean(holdDateInput.value) &&
+    holdDateInput.validity.valid;
+
+  const hasReason = Boolean(holdReasonSelect.value);
+
+  const hasDepartment = ["QA", "QC"].includes(holdDepartmentSelect.value);
+
+  const hasRequiredComment =
+    holdReasonSelect.value !== "Other" ||
+    Boolean(holdCommentsInput.value.trim());
+
+  // 🫘 PTFQC — OPERATIONAL VALIDATION
+
+const isHoldAction = holdActionSelect.value === "HOLD";
+
+const hasActionPermission = hasPermission(
+  isHoldAction
+    ? "ptfqc_holds.create"
+    : "ptfqc_holds.release"
+);
+
+const hasValidBalance =
+  !isHoldAction ||
+  holdInvalidBalancePallets.length === 0;
+
+// 🫘 PTFQC — ACTIVE HOLD VALIDATION
+
+const hasValidHoldHistory =
+  hasPermission("ptfqc_holds.view") &&
+  !ptfqcHoldLoadFailed;
+
+const hasNoDuplicateHolds =
+  !isHoldAction ||
+  holdAlreadyBlockedPallets.length === 0;
+
+// 🫘 PTFQC — RELEASE VALIDATION
+
+const hasValidRelease =
+  isHoldAction ||
+  (
+    holdWithoutActiveHold.length === 0 &&
+    holdAmbiguousReleasePallets.length === 0 &&
+    holdReleasablePallets.length === holdFinalPallets.length
+  );
+
+// 🫘 PTFQC — IDENTITY VALIDATION
+
+const hasValidIdentity =
+  holdInvalidIdentityPallets.length === 0;
+
+// 🫘 PTFQC — RELEASE DATE VALIDATION
+
+const hasValidReleaseDate =
+  isHoldAction ||
+  holdReleasablePallets.every(pallet =>
+    holdDateInput.value >= pallet.activeHolds[0].action_date
+  );
+
+const isValid =
+  hasPallets &&
+  hasDate &&
+  hasDepartment &&
+  hasReason &&
+  hasRequiredComment &&
+  hasActionPermission &&
+  hasValidBalance &&
+  hasValidHoldHistory &&
+  hasNoDuplicateHolds &&
+  hasValidRelease &&
+  hasValidIdentity &&
+  hasValidReleaseDate;
+
+// 🫘 PTFQC — VALIDATION FEEDBACK
+
+let validationMessage = "";
+
+if (!hasActionPermission) {
+
+  validationMessage =
+    "You do not have permission to perform this action.";
+
+} else if (!hasValidHoldHistory) {
+
+  validationMessage =
+    "Unable to verify active holds. Please refresh and try again.";
+
+} else if (!hasNoDuplicateHolds) {
+
+  validationMessage =
+    `${holdAlreadyBlockedPallets.length} selected pallet(s) already have an active hold.`;
+
+} else if (!hasValidRelease) {
+
+  validationMessage =
+    holdAmbiguousReleasePallets.length > 0
+      ? "Multiple active holds detected. Manual review required."
+      : `${holdWithoutActiveHold.length} selected pallet(s) have no active hold.`;
+
+} else if (!hasValidIdentity) {
+
+  validationMessage =
+    `${holdInvalidIdentityPallets.length} selected pallet(s) have incomplete identification data.`;
+
+
+} else if (!hasValidReleaseDate) {
+
+  validationMessage =
+    "Release date cannot precede the original hold date.";
+
+} else if (!hasValidBalance) {
+
+  validationMessage =
+    "Selected inventory includes pallets with zero or negative box balances.";
+
+} else if (!isValid) {
+
+  validationMessage =
+    "Please complete all required fields.";
+
+}
+
+holdSaveButton.title = validationMessage;
+
+  holdSaveButton.disabled = !isValid;
+  holdSaveButton.style.opacity = isValid ? "1" : "0.45";
+  holdSaveButton.style.cursor = isValid ? "pointer" : "not-allowed";
+
+}
+
+[
+  holdActionSelect,
+  holdDepartmentSelect,
+  holdReasonSelect,
+  holdDateInput,
+  holdCommentsInput
+].forEach(field => {
+  field.addEventListener("input", validateHoldForm);
+  field.addEventListener("change", validateHoldForm);
+});
+
+validateHoldForm();
+// 🫘 HOLD MANAGEMENT — SAVE ACTION
+
+holdSaveButton.addEventListener("click", async () => {
+
+  validateHoldForm();
+
+  if (holdSaveButton.disabled) return;
+  // 🫘 PTFQC — PREVENT DUPLICATE SUBMISSIONS
+
+if (holdSaveButton.dataset.saving === "true") return;
+  // 🫘 PTFQC HOLD — PREPARE DATABASE RECORDS
+
+const holdRecords = holdFinalPallets.map(pallet => ({
+  location: pallet.location,
+  po: pallet.po,
+  gs1_lot: pallet.gs1lot,
+  commodity: pallet.commodity,
+  grower: pallet.grower,
+  variety: pallet.variety,
+  pallet_number: pallet.pallet,
+  department: holdDepartmentSelect.value,
+  action: holdActionSelect.value,
+
+  released_hold_id:
+  holdActionSelect.value === "RELEASE"
+    ? pallet.activeHolds[0]?.id || null
+    : null,
+
+  action_date: holdDateInput.value,
+  hold_order_number: holdOrderInput.value.trim() || null,
+  reason: holdReasonSelect.value,
+  comments: holdCommentsInput.value.trim() || null
+}));
+
+// 🫘 PTFQC — SAVE RECORDS TO SUPABASE
+
+holdSaveButton.dataset.saving = "true";
+holdSaveButton.disabled = true;
+holdSaveButton.textContent = "Saving...";
+
+// 🫘 PTFQC — LOCK FORM DURING SAVE
+
+const holdLockedControls = [
+  ...holdModal.querySelectorAll(
+    "input, select, textarea, button"
+  )
+].filter(control => control !== holdSaveButton);
+
+holdLockedControls.forEach(control => {
+  control.disabled = true;
+});
+
+try {
+
+  const { data: authData, error: authError } =
+    await supabaseClient.auth.getUser();
+
+  if (authError || !authData?.user) {
+    throw new Error("You must be logged in to save records.");
+  }
+
+  const recordsToSave = holdRecords.map(record => ({
+    ...record,
+    created_by: authData.user.id
+  }));
+
+  const { error } = await supabaseClient
+    .from("ptfqc_holds")
+    .insert(recordsToSave);
+
+  if (error) throw error;
+
+  console.log("🫘 PTFQC — SAVED SUCCESSFULLY:", {
+    action: holdRecords[0].action,
+    pallets: recordsToSave.length
+  });
+
+// 🫘 PTFQC — SUCCESS CONFIRMATION
+
+alert(
+  holdRecords[0].action === "HOLD"
+    ? `${recordsToSave.length} pallet(s) successfully placed on PTFQC Hold.`
+    : `${recordsToSave.length} pallet(s) successfully released from PTFQC Hold.`
+);
+
+holdModal.remove();
+
+// 🫘 PTFQC — REFRESH INVENTORY AND HOLD HISTORY
+
+try {
+
+  await window.openQAManagement();
+
+} catch (refreshError) {
+
+  console.error(
+    "❌ PTFQC — REFRESH ERROR:",
+    refreshError
+  );
+
+  alert(
+    "Records were saved successfully, but the inventory could not be refreshed. Please reload the page."
+  );
+
+}
+
+} catch (error) {
+
+  console.error("❌ PTFQC — SAVE ERROR:", error);
+
+  alert("Unable to save records: " + error.message);
+
+} finally {
+
+  holdSaveButton.dataset.saving = "false";
+
+  if (holdModal.isConnected) {
+
+    holdLockedControls.forEach(control => {
+      control.disabled = false;
+    });
+
+    holdSaveButton.textContent = "💾 Save";
+
+    validateHoldForm();
+
+  }
+
+}
+
+  console.log("🛑 PTFQC HOLD — FORM DATA", {
+    action: holdActionSelect.value,
+    department: holdDepartmentSelect.value,
+    action_date: holdDateInput.value,
+    hold_order_number: holdOrderInput.value.trim(),
+    reason: holdReasonSelect.value,
+    comments: holdCommentsInput.value.trim(),
+    total_pallets: holdFinalPallets.length
+  });
+
+});
+holdModal.querySelector("#qaCloseHoldModal")
+  .addEventListener("click", () => {
+    holdModal.remove();
+  });
+
+});
+
 // 🫘 QA MANAGEMENT — COMMENTS MODAL
 
 document.querySelectorAll(".qaCommentsBtn").forEach(button => {
@@ -2563,7 +3860,7 @@ modal.querySelector("#qaSaveComment").addEventListener("click", async () => {
 
   } finally {
 
-    saveButton.disabled = false; 
+    saveButton.disabled = false;
     saveButton.textContent = "💾 Save Comment";
 
   }
@@ -2698,8 +3995,8 @@ if (palletData) {
     location: palletData.location,
     boxes: palletData.boxes
   });
-  
-}  
+
+}
 
     return {
       palletId: pallet.dataset.palletId,
@@ -3482,7 +4779,7 @@ document.getElementById("qaDownloadEppExcel")
 if (!date || !inspector) {
   alert("Please complete Date and Inspector before downloading.");
   return;
-}  
+}
 
     const sheetData = [
       ["EASTERN PROPAK — INSPECTION SHEET"],
@@ -4154,5 +5451,1393 @@ try {
 } finally {
   window.qaValidationSaving = false;
 }
+
+};
+
+// 🫘 PTFQC — MANUAL QC EVALUATION FORM
+
+window.openPTFQCEvaluation = function (context) {
+
+  document.getElementById("qaEvaluationModal")?.remove();
+
+  const modal = document.createElement("div");
+
+  modal.id = "qaEvaluationModal";
+
+  modal.style.cssText = `
+    position:fixed;
+    inset:0;
+    background:rgba(15,23,42,0.65);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:20px;
+    z-index:9999;
+  `;
+
+  const grades = ["A", "B", "C", "D"].flatMap(
+    quality => [1, 2, 3, 4].map(
+      condition => `${quality}${condition}`
+    )
+  );
+
+  const gradeOptions = selected => `
+    <option value="">Select QC Score...</option>
+    ${grades.map(grade => `
+      <option value="${grade}"
+        ${grade === selected ? "selected" : ""}>
+        ${grade}
+      </option>
+    `).join("")}
+  `;
+
+  const entireLot =
+    context.evaluation_scope === "ENTIRE_LOT";
+
+  const today = new Date().toLocaleDateString(
+    "en-CA",
+    { timeZone: "America/New_York" }
+  );
+
+  modal.innerHTML = `
+    <div style="
+      background:white;
+      border-radius:14px;
+      padding:24px;
+      width:100%;
+      max-width:1000px;
+      max-height:90vh;
+      overflow-y:auto;
+      box-sizing:border-box;
+    ">
+
+      <h2>📝 Record QC Evaluation</h2>
+
+      <p style="color:#64748b;">
+        Manual quality assessment · PTFQC
+      </p>
+
+      <!-- INVENTORY INFORMATION -->
+
+      <div style="
+        background:#f8fafc;
+        padding:18px;
+        border-radius:10px;
+        margin:18px 0;
+      ">
+
+        <strong>📍 ${escapeHtml(context.location)}</strong>
+
+        <h3 style="margin:10px 0;">
+          ${escapeHtml(context.grower)}
+          · ${escapeHtml(context.variety)}
+        </h3>
+
+        <div>
+          PO: ${escapeHtml(context.po)}
+          | GS1: ${escapeHtml(context.gs1_lot)}
+          | ${escapeHtml(context.commodity)}
+        </div>
+
+        <div style="
+          display:flex;
+          gap:30px;
+          margin-top:14px;
+        ">
+          <div>
+            <strong style="font-size:24px;">
+              ${context.total_pallets}
+            </strong>
+            <div>Pallets</div>
+          </div>
+
+          <div>
+            <strong style="font-size:24px;">
+              ${context.total_boxes.toLocaleString()}
+            </strong>
+            <div>Boxes</div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- INSPECTION INFORMATION -->
+
+      <h3>Inspection Information</h3>
+
+      <div style="
+        display:grid;
+        grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+        gap:16px;
+        margin:16px 0;
+      ">
+
+        <label>
+          Inspection Type
+
+          <select id="qaEvaluationType"
+            style="width:100%;padding:10px;margin-top:6px;">
+
+            <option value="DOOR_CHECK">Door Check</option>
+            <option value="QUICK_CHECK">Quick Check</option>
+            <option value="MANUAL_REINSPECTION">
+              Manual Reinspection
+            </option>
+            <option value="QUALITY_NOTE">Quality Note</option>
+
+          </select>
+        </label>
+
+        <label>
+          Inspection Date
+
+          <input
+            type="date"
+            id="qaEvaluationDate"
+            value="${today}"
+            max="${today}"
+            style="width:100%;padding:10px;margin-top:6px;">
+        </label>
+
+        <label>
+          Inspected By
+
+          <input
+            type="text"
+            id="qaEvaluationInspector"
+            placeholder="Inspector name"
+            style="width:100%;padding:10px;margin-top:6px;">
+        </label>
+
+      </div>
+
+      <p style="font-size:12px;color:#64748b;">
+        🔒 Recorded By: Current authenticated user
+      </p>
+
+      <!-- EVALUATION SCOPE -->
+
+      <h3 style="margin-top:24px;">
+        Evaluation Scope
+      </h3>
+
+      <select id="qaEvaluationScope"
+        style="width:100%;padding:10px;margin-top:8px;">
+
+        ${entireLot ? `
+          <option value="ENTIRE_LOT">
+            Entire Lot
+          </option>
+
+          <option value="ENTIRE_LOT_WITH_EXCEPTIONS">
+            Entire Lot with Exceptions
+          </option>
+        ` : ""}
+
+        <option value="SELECTED_PALLETS">
+          Selected Pallets Only
+        </option>
+
+        <option value="NOTES_ONLY">
+          Notes Only — No QC Score Change
+        </option>
+
+      </select>
+
+      <div id="qaEvaluationGeneralSection"
+        style="margin-top:18px;">
+
+        <label>
+          General QC Score
+
+          <select id="qaEvaluationGeneralScore"
+            style="width:100%;padding:10px;margin-top:8px;">
+
+            ${gradeOptions("")}
+
+          </select>
+        </label>
+
+      </div>
+
+      <!-- GENERAL NOTES -->
+
+      <h3 style="margin-top:24px;">
+        📝 Quality Observations
+      </h3>
+
+      <textarea
+        id="qaEvaluationNotes"
+        rows="4"
+        placeholder="Describe fruit condition, defects, observations or recommendations..."
+        style="
+          width:100%;
+          padding:12px;
+          margin-top:8px;
+          box-sizing:border-box;
+          resize:vertical;
+        ">
+      </textarea>
+
+      <!-- PALLET EVALUATION -->
+
+      <h3 style="margin-top:24px;">
+        📦 Pallet Evaluation
+      </h3>
+
+      <p id="qaEvaluationScopeMessage"
+        style="color:#64748b;font-size:13px;">
+      </p>
+
+      <div class="qaTableWrap"
+        style="max-height:350px;overflow:auto;">
+
+        <table class="qaTable">
+
+          <thead>
+            <tr>
+              <th>Pallet ID</th>
+              <th>Boxes</th>
+              <th>Previous QC</th>
+              <th>Exception</th>
+              <th>New QC</th>
+              <th>Individual Notes</th>
+            </tr>
+          </thead>
+
+          <tbody>
+
+            ${context.pallets.map((pallet, index) => `
+
+              <tr data-evaluation-index="${index}">
+
+                <td>
+                  ${escapeHtml(pallet.pallet_number)}
+                </td>
+
+                <td>
+                  ${pallet.boxes.toLocaleString()}
+                </td>
+
+                <td>
+                  <strong>
+                    ${escapeHtml(
+                      pallet.previous_qc_score || "—"
+                    )}
+                  </strong>
+                </td>
+
+                <td>
+                  <input
+                    type="checkbox"
+                    class="qaEvaluationException">
+                </td>
+
+                <td>
+                  <select
+                    class="qaEvaluationPalletScore"
+                    style="padding:7px;min-width:110px;">
+
+                    ${gradeOptions("")}
+
+                  </select>
+                </td>
+
+                <td>
+                  <input
+                    type="text"
+                    class="qaEvaluationPalletNote"
+                    placeholder="Optional note"
+                    style="padding:7px;min-width:160px;">
+                </td>
+
+              </tr>
+
+            `).join("")}
+
+          </tbody>
+
+        </table>
+
+      </div>
+
+      <p style="
+        color:#64748b;
+        font-size:12px;
+        margin-top:12px;
+      ">
+        Previous QC evaluations will be preserved.
+        Notes-only records will not replace existing QC scores.
+      </p>
+
+      <!-- FORM ACTIONS -->
+
+      <div style="
+        display:flex;
+        justify-content:flex-end;
+        gap:12px;
+        margin-top:24px;
+      ">
+
+        <button
+          type="button"
+          class="secondaryBtn"
+          id="qaEvaluationCancel">
+          Cancel
+        </button>
+
+        <button
+          type="button"
+          class="primaryBtn"
+          id="qaEvaluationSave">
+          💾 Save Evaluation
+        </button>
+
+      </div>
+
+    </div>
+  `;
+
+  document.body.appendChild(modal);
+
+  // 🫘 PTFQC — DYNAMIC EVALUATION FORM
+
+  const typeSelect =
+    modal.querySelector("#qaEvaluationType");
+
+  const scopeSelect =
+    modal.querySelector("#qaEvaluationScope");
+
+  const generalScore =
+    modal.querySelector("#qaEvaluationGeneralScore");
+
+  const generalSection =
+    modal.querySelector("#qaEvaluationGeneralSection");
+
+  const scopeMessage =
+    modal.querySelector("#qaEvaluationScopeMessage");
+
+  const palletRows = [
+    ...modal.querySelectorAll("[data-evaluation-index]")
+  ];
+
+  function updateEvaluationScope() {
+
+    const scope = scopeSelect.value;
+
+    const usesGeneralScore = [
+      "ENTIRE_LOT",
+      "ENTIRE_LOT_WITH_EXCEPTIONS"
+    ].includes(scope);
+
+    generalSection.style.display =
+      usesGeneralScore ? "" : "none";
+
+    const messages = {
+
+      ENTIRE_LOT:
+        "The general QC score will apply to every listed pallet.",
+
+      ENTIRE_LOT_WITH_EXCEPTIONS:
+        "Select exceptions to assign a different score to individual pallets.",
+
+      SELECTED_PALLETS:
+        "Assign a QC score individually to each listed pallet.",
+
+      NOTES_ONLY:
+        "Observations will be recorded without changing existing QC scores."
+
+    };
+
+    scopeMessage.textContent = messages[scope];
+
+    palletRows.forEach(row => {
+
+      const exception =
+        row.querySelector(".qaEvaluationException");
+
+      const score =
+        row.querySelector(".qaEvaluationPalletScore");
+
+      exception.disabled =
+        scope !== "ENTIRE_LOT_WITH_EXCEPTIONS";
+
+      exception.style.visibility =
+        scope === "ENTIRE_LOT_WITH_EXCEPTIONS"
+          ? "visible"
+          : "hidden";
+
+      if (scope === "NOTES_ONLY") {
+
+        score.value = "";
+        score.disabled = true;
+
+      } else if (scope === "SELECTED_PALLETS") {
+
+        score.disabled = false;
+
+      } else if (
+        scope === "ENTIRE_LOT_WITH_EXCEPTIONS" &&
+        exception.checked
+      ) {
+
+        score.disabled = false;
+
+      } else {
+
+        score.value = generalScore.value;
+        score.disabled = true;
+
+      }
+
+    });
+
+  }
+
+  scopeSelect.addEventListener(
+    "change",
+    updateEvaluationScope
+  );
+
+  generalScore.addEventListener(
+    "change",
+    updateEvaluationScope
+  );
+
+  palletRows.forEach(row => {
+
+    row.querySelector(".qaEvaluationException")
+      .addEventListener("change", updateEvaluationScope);
+
+  });
+
+  typeSelect.addEventListener("change", () => {
+
+    if (typeSelect.value === "QUALITY_NOTE") {
+
+      scopeSelect.value = "NOTES_ONLY";
+
+      updateEvaluationScope();
+
+    }
+
+  });
+
+  modal.querySelector("#qaEvaluationCancel")
+    .addEventListener("click", () => modal.remove());
+
+  // 🫘 PTFQC — VALIDATE AND SAVE EVALUATION
+
+const saveButton =
+  modal.querySelector("#qaEvaluationSave");
+
+saveButton.addEventListener("click", async () => {
+
+  if (saveButton.dataset.saving === "true") return;
+
+  if (!hasPermission("ptfqc_evaluations.create")) {
+    alert("You do not have permission to save evaluations.");
+    return;
+  }
+
+  const scope = scopeSelect.value;
+
+  const inspectionDate =
+    modal.querySelector("#qaEvaluationDate").value;
+
+  const inspector =
+    modal.querySelector("#qaEvaluationInspector").value.trim();
+
+  const notes =
+    modal.querySelector("#qaEvaluationNotes").value.trim();
+
+  const usesGeneralScore = [
+    "ENTIRE_LOT",
+    "ENTIRE_LOT_WITH_EXCEPTIONS"
+  ].includes(scope);
+
+  // VALIDATE GENERAL INFORMATION
+
+  if (!inspectionDate || inspectionDate > today) {
+    alert("Please enter a valid inspection date.");
+    return;
+  }
+
+  if (!inspector) {
+    alert("Please enter the inspector name.");
+    return;
+  }
+
+  if (typeSelect.value === "QUALITY_NOTE" &&
+      scope !== "NOTES_ONLY") {
+    alert("Quality Notes must use Notes Only.");
+    return;
+  }
+
+  if (scope === "NOTES_ONLY" && !notes) {
+    alert("Please enter quality observations.");
+    return;
+  }
+
+  if (usesGeneralScore &&
+      !grades.includes(generalScore.value)) {
+    alert("Please select a general QC score.");
+    return;
+  }
+
+  // PREPARE EVALUATION HEADER
+
+  const evaluation = {
+
+    inspection_type: typeSelect.value,
+    evaluation_scope: scope,
+
+    location: context.location,
+    po: context.po,
+    gs1_lot: context.gs1_lot,
+    commodity: context.commodity,
+    grower: context.grower,
+    variety: context.variety,
+
+    inspection_date: inspectionDate,
+    inspected_by: inspector,
+
+    general_qc_score: usesGeneralScore
+      ? generalScore.value
+      : null,
+
+    notes: notes || null
+
+  };
+
+  // PREPARE PALLET RECORDS
+
+  const palletRecords = [];
+
+  for (const row of palletRows) {
+
+    const index = Number(row.dataset.evaluationIndex);
+    const pallet = context.pallets[index];
+
+    const exception =
+      row.querySelector(".qaEvaluationException").checked;
+
+    const selectedScore =
+      row.querySelector(".qaEvaluationPalletScore").value;
+
+    const palletNote =
+      row.querySelector(".qaEvaluationPalletNote").value.trim();
+
+    let assignmentType;
+    let newScore;
+
+    if (scope === "NOTES_ONLY") {
+
+      assignmentType = "NOTES_ONLY";
+      newScore = null;
+
+    } else if (scope === "SELECTED_PALLETS") {
+
+      assignmentType = "INDIVIDUAL";
+      newScore = selectedScore;
+
+    } else if (
+      scope === "ENTIRE_LOT_WITH_EXCEPTIONS" &&
+      exception
+    ) {
+
+      assignmentType = "EXCEPTION";
+      newScore = selectedScore;
+
+    } else {
+
+      assignmentType = "GENERAL";
+      newScore = generalScore.value;
+
+    }
+
+    if (
+      scope !== "NOTES_ONLY" &&
+      !grades.includes(newScore)
+    ) {
+
+      alert(
+        `Please select a valid QC score for pallet ${pallet.pallet_number}.`
+      );
+
+      return;
+
+    }
+
+    palletRecords.push({
+
+      pallet_number: pallet.pallet_number,
+
+      boxes: pallet.boxes,
+
+      previous_qc_score:
+        grades.includes(pallet.previous_qc_score)
+          ? pallet.previous_qc_score
+          : null,
+
+      new_qc_score: newScore,
+
+      assignment_type: assignmentType,
+
+      notes: palletNote || null
+
+    });
+
+  }
+
+  if (!palletRecords.length) {
+    alert("No pallets available for this evaluation.");
+    return;
+  }
+
+  // CONFIRM EVALUATION
+
+  const confirmed = window.confirm(
+    "Save this QC evaluation?\n\n" +
+    `Lot: ${context.gs1_lot}\n` +
+    `Pallets: ${palletRecords.length}\n` +
+    `Inspection: ${typeSelect.options[typeSelect.selectedIndex].text}\n\n` +
+    (
+      scope === "NOTES_ONLY"
+        ? "Existing QC scores will remain unchanged."
+        : "New QC scores will be recorded in Quality History."
+    )
+  );
+
+  if (!confirmed) return;
+
+  // LOCK FORM DURING SAVE
+
+  saveButton.dataset.saving = "true";
+  saveButton.textContent = "Saving...";
+
+  const controls = [
+    ...modal.querySelectorAll(
+      "input, select, textarea, button"
+    )
+  ];
+
+  const previousStates = controls.map(control => ({
+    control,
+    disabled: control.disabled
+  }));
+
+  controls.forEach(control => {
+    control.disabled = true;
+  });
+
+  // ATOMIC DATABASE SAVE
+
+  try {
+
+    const { data, error } =
+      await supabaseClient.rpc(
+        "save_ptfqc_evaluation",
+        {
+          p_evaluation: evaluation,
+          p_pallets: palletRecords
+        }
+      );
+
+    if (error) throw error;
+
+    console.log(
+      "🫘 PTFQC — EVALUATION SAVED:",
+      data
+    );
+
+    console.table(palletRecords);
+
+    alert(
+      `QC evaluation successfully recorded for ${palletRecords.length} pallet(s).`
+    );
+
+    modal.remove();
+
+    try {
+
+      await window.openQAManagement();
+
+    } catch (refreshError) {
+
+      console.error(
+        "❌ PTFQC — INVENTORY REFRESH ERROR:",
+        refreshError
+      );
+
+      alert(
+        "Evaluation saved successfully. Please refresh the inventory."
+      );
+
+    }
+
+  } catch (error) {
+
+    console.error(
+      "❌ PTFQC — EVALUATION SAVE ERROR:",
+      error
+    );
+
+    alert(
+      "Unable to save evaluation: " +
+      (error.message || "Unexpected error")
+    );
+
+  } finally {
+
+    if (modal.isConnected) {
+
+      previousStates.forEach(item => {
+        item.control.disabled = item.disabled;
+      });
+
+      saveButton.dataset.saving = "false";
+      saveButton.textContent = "💾 Save Evaluation";
+
+      updateEvaluationScope();
+
+    }
+
+  }
+
+});
+
+  updateEvaluationScope();
+
+};
+
+// 🫘 PTFQC — QUALITY HISTORY
+
+window.openQAQualityHistory = async function () {
+
+  const container =
+    document.getElementById("qaModuleContent");
+
+  if (!container) return;
+
+  if (!hasPermission("ptfqc_evaluations.view")) {
+    container.textContent =
+      "You do not have permission to view quality history.";
+    return;
+  }
+
+  container.innerHTML = `
+    <section class="qaPanel">
+      <p>Loading Quality History...</p>
+    </section>
+  `;
+
+  const evaluations = [];
+  const pageSize = 200;
+  let offset = 0;
+
+  try {
+
+    while (true) {
+
+      const { data, error } = await supabaseClient
+        .from("ptfqc_evaluations")
+        .select(`
+          *,
+          ptfqc_evaluation_pallets (*)
+        `)
+        .order("inspection_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(offset, offset + pageSize - 1);
+
+      if (error) throw error;
+
+      const records = data || [];
+
+      evaluations.push(...records);
+
+      if (records.length < pageSize) break;
+
+      offset += pageSize;
+
+    }
+
+  } catch (error) {
+
+    console.error(
+      "❌ QUALITY HISTORY — LOAD ERROR:",
+      error
+    );
+
+    container.innerHTML = `
+      <section class="qaPanel">
+        <button class="secondaryBtn"
+          onclick="backToQAHome()">
+          ← Back
+        </button>
+
+        <p>Unable to load Quality History.</p>
+      </section>
+    `;
+
+    return;
+
+  }
+
+  const typeNames = {
+    DOOR_CHECK: "Door Check",
+    QUICK_CHECK: "Quick Check",
+    MANUAL_REINSPECTION: "Manual Reinspection",
+    QUALITY_NOTE: "Quality Note"
+  };
+
+  const scopeNames = {
+    ENTIRE_LOT: "Entire Lot",
+    ENTIRE_LOT_WITH_EXCEPTIONS: "Lot with Exceptions",
+    SELECTED_PALLETS: "Selected Pallets",
+    NOTES_ONLY: "Notes Only"
+  };
+
+  const locations = [...new Set(
+    evaluations.map(e => e.location)
+  )].filter(Boolean).sort();
+
+  container.innerHTML = `
+    <section class="qaPanel">
+
+      <button
+        class="secondaryBtn"
+        onclick="backToQAHome()">
+        ← Back to QA Management
+      </button>
+
+      <div class="qaPanelHeader"
+        style="margin-top:24px;">
+
+        <div>
+          <h2>📚 Quality History</h2>
+
+          <p>
+            Manual QC evaluations and operational observations
+          </p>
+        </div>
+
+      </div>
+
+      <div class="qaKpiGrid">
+
+        <article class="stat">
+          <b>${evaluations.length}</b>
+          <span>Total Evaluations</span>
+        </article>
+
+        <article class="stat">
+          <b>${evaluations.filter(
+            e => e.inspection_type === "DOOR_CHECK"
+          ).length}</b>
+          <span>Door Checks</span>
+        </article>
+
+        <article class="stat">
+          <b>${evaluations.filter(
+            e => e.inspection_type === "QUICK_CHECK"
+          ).length}</b>
+          <span>Quick Checks</span>
+        </article>
+
+        <article class="stat">
+          <b>${evaluations.filter(
+            e => e.inspection_type === "MANUAL_REINSPECTION"
+          ).length}</b>
+          <span>Manual Reinspections</span>
+        </article>
+
+        <article class="stat">
+          <b>${evaluations.filter(
+            e => e.inspection_type === "QUALITY_NOTE"
+          ).length}</b>
+          <span>Quality Notes</span>
+        </article>
+
+      </div>
+
+      <!-- QUALITY HISTORY FILTERS -->
+
+      <div style="
+        display:grid;
+        grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+        gap:12px;
+        margin:24px 0;
+      ">
+
+        <input
+          type="search"
+          id="qaHistorySearch"
+          placeholder="Search lot, grower, pallet..."
+          style="padding:10px;">
+
+        <select
+          id="qaHistoryLocation"
+          style="padding:10px;">
+
+          <option value="">All Locations</option>
+
+          ${locations.map(location => `
+            <option value="${escapeHtml(location)}">
+              ${escapeHtml(location)}
+            </option>
+          `).join("")}
+
+        </select>
+
+        <select
+          id="qaHistoryType"
+          style="padding:10px;">
+
+          <option value="">All Inspection Types</option>
+
+          ${Object.entries(typeNames).map(([key, name]) => `
+            <option value="${key}">
+              ${name}
+            </option>
+          `).join("")}
+
+        </select>
+
+        <input
+          type="date"
+          id="qaHistoryFrom"
+          title="From Date"
+          aria-label="From Date"
+          style="padding:10px;">
+
+        <input
+          type="date"
+          id="qaHistoryTo"
+          title="To Date"
+          aria-label="To Date"
+          style="padding:10px;">
+
+        <button
+          class="secondaryBtn"
+          id="qaHistoryClear">
+          Clear Filters
+        </button>
+
+      </div>
+
+      <div class="qaTableWrap">
+
+        <table class="qaTable">
+
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Inspection Type</th>
+              <th>Location</th>
+              <th>PO</th>
+              <th>GS1 Lot</th>
+              <th>Grower</th>
+              <th>Variety</th>
+              <th>Pallets</th>
+              <th>QC Score</th>
+              <th>Inspected By</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+
+          <tbody id="qaQualityHistoryBody">
+          </tbody>
+
+        </table>
+
+      </div>
+
+      <p id="qaHistoryResultCount"
+        style="color:#64748b;font-size:13px;">
+      </p>
+
+    </section>
+  `;
+
+  const field = id =>
+    document.getElementById(id);
+
+  function renderQualityHistory() {
+
+    const search =
+      field("qaHistorySearch").value
+        .trim().toUpperCase();
+
+    const location =
+      field("qaHistoryLocation").value;
+
+    const type =
+      field("qaHistoryType").value;
+
+    const from =
+      field("qaHistoryFrom").value;
+
+    const to =
+      field("qaHistoryTo").value;
+
+    const filtered = evaluations.filter(e => {
+
+      const searchable = [
+        e.po,
+        e.gs1_lot,
+        e.grower,
+        e.variety,
+        e.notes,
+        e.inspected_by,
+        e.commodity,
+        ...(e.ptfqc_evaluation_pallets || []).flatMap(
+          p => [p.pallet_number, p.notes]
+        )
+      ].join(" ").toUpperCase();
+
+      return (
+        (!search || searchable.includes(search)) &&
+        (!location || e.location === location) &&
+        (!type || e.inspection_type === type) &&
+        (!from || e.inspection_date >= from) &&
+        (!to || e.inspection_date <= to)
+      );
+
+    });
+
+    field("qaQualityHistoryBody").innerHTML =
+      filtered.length
+        ? filtered.map(e => {
+
+          const pallets =
+            e.ptfqc_evaluation_pallets || [];
+
+          const scores = [...new Set(
+            pallets.map(p => p.new_qc_score)
+              .filter(Boolean)
+          )].sort();
+
+          return `
+
+            <tr>
+
+              <td>
+                ${escapeHtml(e.inspection_date)}
+              </td>
+
+              <td>
+                ${escapeHtml(
+                  typeNames[e.inspection_type] ||
+                  e.inspection_type
+                )}
+              </td>
+
+              <td>${escapeHtml(e.location)}</td>
+              <td>${escapeHtml(e.po)}</td>
+              <td>${escapeHtml(e.gs1_lot)}</td>
+              <td>${escapeHtml(e.grower)}</td>
+              <td>${escapeHtml(e.variety)}</td>
+
+              <td>${pallets.length}</td>
+
+              <td>
+                ${scores.length
+                  ? escapeHtml(scores.join(", "))
+                  : "Notes Only"}
+              </td>
+
+              <td>
+                ${escapeHtml(e.inspected_by)}
+              </td>
+
+              <td>
+                <button
+                  class="secondaryBtn"
+                  data-history-id="${escapeHtml(e.id)}">
+                  🔍 View
+                </button>
+              </td>
+
+            </tr>
+
+          `;
+
+        }).join("")
+        : `
+          <tr>
+            <td colspan="11" style="text-align:center;">
+              No evaluations found.
+            </td>
+          </tr>
+        `;
+
+    field("qaHistoryResultCount").textContent =
+      `${filtered.length} of ${evaluations.length} evaluations`;
+
+  }
+
+  [
+    "qaHistorySearch",
+    "qaHistoryLocation",
+    "qaHistoryType",
+    "qaHistoryFrom",
+    "qaHistoryTo"
+  ].forEach(id => {
+
+    field(id).addEventListener(
+      "input",
+      renderQualityHistory
+    );
+
+    field(id).addEventListener(
+      "change",
+      renderQualityHistory
+    );
+
+  });
+
+  field("qaHistoryClear")
+    .addEventListener("click", () => {
+
+      [
+        "qaHistorySearch",
+        "qaHistoryLocation",
+        "qaHistoryType",
+        "qaHistoryFrom",
+        "qaHistoryTo"
+      ].forEach(id => {
+        field(id).value = "";
+      });
+
+      renderQualityHistory();
+
+    });
+
+  // 🫘 QUALITY HISTORY — EVALUATION DETAILS
+
+  field("qaQualityHistoryBody")
+    .addEventListener("click", event => {
+
+      const button =
+        event.target.closest("[data-history-id]");
+
+      if (!button) return;
+
+      const evaluation = evaluations.find(
+        e => e.id === button.dataset.historyId
+      );
+
+      if (!evaluation) return;
+
+      document.getElementById(
+        "qaHistoryDetailModal"
+      )?.remove();
+
+      const modal = document.createElement("div");
+
+      modal.id = "qaHistoryDetailModal";
+
+      modal.style.cssText = `
+        position:fixed;
+        inset:0;
+        background:rgba(15,23,42,0.65);
+        display:flex;
+        justify-content:center;
+        align-items:center;
+        padding:20px;
+        z-index:9999;
+      `;
+
+      const pallets =
+        evaluation.ptfqc_evaluation_pallets || [];
+
+      modal.innerHTML = `
+        <div style="
+          background:white;
+          border-radius:14px;
+          padding:24px;
+          width:100%;
+          max-width:1000px;
+          max-height:90vh;
+          overflow:auto;
+          box-sizing:border-box;
+        ">
+
+          <h2>
+            📚 ${escapeHtml(
+              typeNames[evaluation.inspection_type] ||
+              evaluation.inspection_type
+            )}
+          </h2>
+
+          <p>
+            <strong>Location:</strong>
+            ${escapeHtml(evaluation.location)}
+          </p>
+
+          <p>
+            <strong>PO:</strong>
+            ${escapeHtml(evaluation.po)}
+
+            | <strong>GS1:</strong>
+            ${escapeHtml(evaluation.gs1_lot)}
+          </p>
+
+          <p>
+            ${escapeHtml(evaluation.grower)}
+            · ${escapeHtml(evaluation.variety)}
+          </p>
+
+          <p>
+            <strong>Inspection Date:</strong>
+            ${escapeHtml(evaluation.inspection_date)}
+          </p>
+
+          <p>
+            <strong>Inspected By:</strong>
+            ${escapeHtml(evaluation.inspected_by)}
+          </p>
+
+          <p>
+            <strong>Evaluation Scope:</strong>
+            ${escapeHtml(
+              scopeNames[evaluation.evaluation_scope] ||
+              evaluation.evaluation_scope
+            )}
+          </p>
+
+          <p>
+            <strong>General QC:</strong>
+            ${escapeHtml(
+              evaluation.general_qc_score || "—"
+            )}
+          </p>
+
+          <h3>📝 Quality Observations</h3>
+
+          <div style="
+            background:#f8fafc;
+            padding:16px;
+            border-radius:8px;
+            white-space:pre-wrap;
+            overflow-wrap:anywhere;
+          ">${escapeHtml(
+            evaluation.notes || "No observations recorded."
+          )}</div>
+
+          <h3 style="margin-top:24px;">
+            📦 Associated Pallets (${pallets.length})
+          </h3>
+
+          <div class="qaTableWrap">
+
+            <table class="qaTable">
+
+              <thead>
+                <tr>
+                  <th>Pallet</th>
+                  <th>Boxes</th>
+                  <th>Previous QC</th>
+                  <th>New QC</th>
+                  <th>Assignment</th>
+                  <th>Individual Notes</th>
+                </tr>
+              </thead>
+
+              <tbody>
+
+                ${pallets.map(p => `
+                  <tr>
+
+                    <td>
+                      ${escapeHtml(p.pallet_number)}
+                    </td>
+
+                    <td>${p.boxes ?? "—"}</td>
+
+                    <td>
+                      ${escapeHtml(
+                        p.previous_qc_score || "—"
+                      )}
+                    </td>
+
+                    <td>
+                      ${escapeHtml(
+                        p.new_qc_score || "No Change"
+                      )}
+                    </td>
+
+                    <td>
+                      ${escapeHtml(p.assignment_type)}
+                    </td>
+
+                    <td>
+                      ${escapeHtml(p.notes || "—")}
+                    </td>
+
+                  </tr>
+                `).join("")}
+
+              </tbody>
+
+            </table>
+
+          </div>
+
+          <div style="
+            margin-top:20px;
+            font-size:12px;
+            color:#64748b;
+          ">
+
+            Recorded at:
+            ${escapeHtml(
+              new Date(evaluation.created_at)
+                .toLocaleString("en-US", {
+                  timeZone:"America/New_York"
+                })
+            )}
+
+            <br>
+
+            Recorded by (User ID):
+            ${escapeHtml(evaluation.created_by)}
+
+          </div>
+
+          <div style="
+            margin-top:24px;
+            text-align:right;
+          ">
+
+            <button
+              class="secondaryBtn"
+              id="qaCloseHistoryDetail">
+              Close
+            </button>
+
+          </div>
+
+        </div>
+      `;
+
+      document.body.appendChild(modal);
+
+      modal.querySelector("#qaCloseHistoryDetail")
+        .addEventListener(
+          "click",
+          () => modal.remove()
+        );
+
+    });
+
+  renderQualityHistory();
+
+  console.log(
+    "🫘 PTFQC — QUALITY HISTORY LOADED:",
+    evaluations.length
+  );
 
 };

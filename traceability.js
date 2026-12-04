@@ -967,8 +967,41 @@ loadDecofrutScoresFromSupabase()
     }
   })
   .catch(error => {
-    console.error("❌ Decofrut restore failed:", error);
-  });
+  console.error("❌ Decofrut restore failed:", error);
+})
+.then(async () => {
+
+  // 🫘 INVENTORY — AUTOMATIC REINSPECTION LOAD
+
+  const currentInventory = inventoryExplorerRows;
+
+  try {
+
+    const reinspectionRows =
+      await loadInventoryReinspectionsFromSupabase();
+
+    if (inventoryExplorerRows !== currentInventory) {
+      return;
+    }
+
+    if (!document.getElementById("inventoryTableContent")) {
+      return;
+    }
+
+    associateInventoryReinspections(
+      currentInventory,
+      reinspectionRows
+    );
+
+    renderInventoryDetail();
+
+  } catch (error) {
+
+    console.error("❌ Reinspection restore failed:", error);
+
+  }
+
+});
 })
       .catch(error => {
         console.error("❌ Famous inventory restore failed:", error);
@@ -1277,6 +1310,47 @@ console.log(
 renderFamousInventoryExplorer(inventoryRows);
 renderInventoryDetail();
 
+// 🫘 INVENTORY — REFRESH QC AFTER FAMOUS UPLOAD
+
+try {
+
+  const qcRows = await loadDecofrutScoresFromSupabase();
+
+  if (inventoryExplorerRows === inventoryRows) {
+
+    window.inventoryQCScoresRows = qcRows;
+    associateDecofrutScores(qcRows);
+
+  }
+
+} catch (error) {
+
+  console.error("❌ QC refresh failed:", error);
+
+}
+
+try {
+
+  const reinspectionRows =
+    await loadInventoryReinspectionsFromSupabase();
+
+  if (inventoryExplorerRows === inventoryRows) {
+
+    associateInventoryReinspections(
+      inventoryRows,
+      reinspectionRows
+    );
+
+    renderInventoryDetail();
+
+  }
+
+} catch (error) {
+
+  console.error("❌ Reinspection refresh failed:", error);
+
+}
+
   } catch (error) {
     console.error("❌ INVENTORY READ ERROR:", error);
     alert("Could not read inventory file.");
@@ -1432,7 +1506,8 @@ container.innerHTML = `
   #inventoryVarietyFilter,
   #inventoryGrowerFilter,
   #inventoryVendorFilter,
-  #inventoryPOFilter {
+  #inventoryPOFilter,
+#inventoryQCScoreFilter {
     min-width: 170px;
     max-width: 220px;
     flex: 1 1 170px;
@@ -1451,7 +1526,8 @@ container.innerHTML = `
   #inventoryVarietyFilter:focus,
   #inventoryGrowerFilter:focus,
   #inventoryVendorFilter:focus,
-  #inventoryPOFilter:focus {
+  #inventoryPOFilter:focus,
+#inventoryQCScoreFilter:focus {
     outline: 2px solid #DDAA13;
     outline-offset: 1px;
   }
@@ -1487,6 +1563,11 @@ container.innerHTML = `
   <option value="">All POs</option>
 </select>
 
+<!-- 🫘 INVENTORY — QC SCORE FILTER -->
+
+<select id="inventoryQCScoreFilter">
+  <option value="">All QC Scores</option>
+</select>
 
   <button
     type="button"
@@ -1548,6 +1629,8 @@ container.innerHTML = `
     <th>Receiving Date</th>
     <th>Pallet</th>
     <th>QC Score</th>
+    <th>Reinspection Score</th>
+    <th>QC Evolution</th>
     <th>Boxes</th>
     </tr>
     </thead>
@@ -1572,6 +1655,62 @@ container.innerHTML = `
 }</td>
       <td>${r.pallet ?? ""}</td>
       <td>${r.qcScore || r.grade || ""}</td>
+
+<td>
+  <strong>${r.reinspectionScore || "—"}</strong>
+
+  ${r.reinspectionDate ? `
+    <div style="font-size:11px; color:#94a3b8; margin-top:4px;">
+      ${r.reinspectionDate}
+    </div>
+  ` : ""}
+</td>
+
+<td>
+  ${(() => {
+
+    const evolution = getInventoryQCEvolution(
+      r.qcScore || r.grade,
+      r.reinspectionScore
+    );
+
+    const colors = {
+      improved: "#22c55e",
+      deteriorated: "#ef4444",
+      mixed: "#eab308",
+      neutral: "#94a3b8"
+    };
+
+    const safeNote = String(r.reinspectionNote || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+    return `
+      <div title="${evolution.detail || evolution.text}" style="
+        color:${colors[evolution.status]};
+        font-weight:600;
+        font-size:12px;
+      ">
+        ${evolution.text}
+      </div>
+
+      ${safeNote ? `
+        <div style="
+          font-size:11px;
+          color:#94a3b8;
+          margin-top:5px;
+          white-space:normal;
+        ">
+          ${safeNote}
+        </div>
+      ` : ""}
+    `;
+
+  })()}
+</td>
       <td>${r.boxes ?? ""}</td>
     </tr>
   `).join("")}
@@ -2074,7 +2213,16 @@ function exportInventoryExcel() {
       : "",
     "Pallet": r.pallet ?? "",
     "QC Score": r.qcScore || r.grade || "",
-    "Boxes": r.boxes ?? ""
+"Reinspection Score": r.reinspectionScore || "",
+"Reinspection Date": r.reinspectionDate || "",
+"QC Evolution": r.reinspectionScore
+  ? getInventoryQCEvolution(
+      r.qcScore || r.grade,
+      r.reinspectionScore
+    ).text
+  : "",
+"Reinspection Note": r.reinspectionNote || "",
+"Boxes": r.boxes ?? ""
   }));
 
   const worksheet = XLSX.utils.json_to_sheet(exportRows);
@@ -2091,7 +2239,11 @@ worksheet["!cols"] = [
   { wch: 18 }, // Receiving Date
   { wch: 18 }, // Pallet
   { wch: 14 }, // QC Score
-  { wch: 12 }  // Boxes
+{ wch: 20 }, // Reinspection Score
+{ wch: 20 }, // Reinspection Date
+{ wch: 22 }, // QC Evolution
+{ wch: 60 }, // Reinspection Note
+{ wch: 12 }  // Boxes
 ];
 // 📊 Enable Excel filters on all exported columns
 worksheet["!autofilter"] = {
@@ -2127,6 +2279,9 @@ function getFilteredInventoryRows() {
   };
 
   const search = value("inventorySearch");
+  // 🫘 INVENTORY — SELECTED QC SCORE
+
+const selectedQCScore = value("inventoryQCScoreFilter");
 
   const searchFields = [
     "commodity", "variety", "grower", "vendor",
@@ -2144,7 +2299,20 @@ function getFilteredInventoryRows() {
       String(row[field] ?? "").toLowerCase().includes(search)
     );
 
-    return matchesFilters && matchesSearch;
+    // 🫘 INVENTORY — MATCH DISPLAYED QC SCORE
+
+const qcScore = String(row.qcScore || row.grade || "")
+  .trim().toLowerCase();
+
+const matchesQCScore =
+  !selectedQCScore ||
+  (
+    selectedQCScore === "__no_qc__"
+      ? !/^[a-d][1-4]$/.test(qcScore)
+      : qcScore === selectedQCScore
+  );
+
+return matchesFilters && matchesSearch && matchesQCScore;
   });
 }
 
@@ -2159,6 +2327,41 @@ function setupInventoryAdvancedFilters() {
   };
 
   const ids = Object.keys(fields);
+
+// 🫘 INVENTORY — QC SCORE FILTER OPTIONS
+
+const qcScoreFilter = document.getElementById(
+  "inventoryQCScoreFilter"
+);
+
+if (qcScoreFilter) {
+
+  qcScoreFilter.innerHTML = `
+    <option value="">All QC Scores</option>
+    <option value="A1">A1</option>
+    <option value="A2">A2</option>
+    <option value="A3">A3</option>
+    <option value="A4">A4</option>
+    <option value="B1">B1</option>
+    <option value="B2">B2</option>
+    <option value="B3">B3</option>
+    <option value="B4">B4</option>
+    <option value="C1">C1</option>
+    <option value="C2">C2</option>
+    <option value="C3">C3</option>
+    <option value="C4">C4</option>
+    <option value="D1">D1</option>
+    <option value="D2">D2</option>
+    <option value="D3">D3</option>
+    <option value="D4">D4</option>
+    <option value="__no_qc__">No QC Score</option>
+  `;
+
+  qcScoreFilter.addEventListener("change", () => {
+  refresh();
+});
+
+}
 
   const normalize = value =>
     String(value ?? "").trim().toLowerCase();
@@ -2256,7 +2459,13 @@ function setupInventoryAdvancedFilters() {
 
       const search = document.getElementById("inventorySearch");
       if (search) search.value = "";
+// 🫘 CLEAR QC SCORE FILTER
 
+const scoreFilter = document.getElementById(
+  "inventoryQCScoreFilter"
+);
+
+if (scoreFilter) scoreFilter.value = "";
       populate();
       refresh();
     });
@@ -2349,6 +2558,62 @@ if (info) {
 }</td>
       <td>${r.pallet ?? ""}</td>
       <td>${r.qcScore || r.grade || ""}</td>
+
+<td>
+  <strong>${r.reinspectionScore || "—"}</strong>
+
+  ${r.reinspectionDate ? `
+    <div style="font-size:11px; color:#94a3b8; margin-top:4px;">
+      ${r.reinspectionDate}
+    </div>
+  ` : ""}
+</td>
+
+<td>
+  ${(() => {
+
+    const evolution = getInventoryQCEvolution(
+      r.qcScore || r.grade,
+      r.reinspectionScore
+    );
+
+    const colors = {
+      improved: "#22c55e",
+      deteriorated: "#ef4444",
+      mixed: "#eab308",
+      neutral: "#94a3b8"
+    };
+
+    const safeNote = String(r.reinspectionNote || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+    return `
+      <div style="
+        color:${colors[evolution.status]};
+        font-weight:600;
+        font-size:12px;
+      ">
+        ${evolution.text}
+      </div>
+
+      ${safeNote ? `
+        <div style="
+          font-size:11px;
+          color:#94a3b8;
+          margin-top:5px;
+          white-space:normal;
+        ">
+          ${safeNote}
+        </div>
+      ` : ""}
+    `;
+
+  })()}
+</td>
       <td>${r.boxes ?? ""}</td>
     </tr>
   `).join("");
@@ -2412,6 +2677,362 @@ document.getElementById("inventoryNextPage")
 
 }
 let decofrutQCUploadInProgress = false;
+
+// 🫘 INVENTORY — LOAD REINSPECTIONS
+// 🫘 INVENTORY — REINSPECTION MATCHING HELPERS
+
+function cleanReinspectionValue(value) {
+  return String(value ?? "").trim().toUpperCase();
+}
+
+function normalizeReinspectionPallet(value) {
+  return cleanReinspectionValue(value)
+    .replace(/^[A-Z]+(?=\d)/, "")
+    .replace(/^0+(?=\d)/, "");
+}
+
+function getReinspectionScoreWeight(value) {
+
+  const score = cleanReinspectionValue(value);
+
+  if (!/^[A-D][1-4]$/.test(score)) {
+    return -1;
+  }
+
+  const condition = Number(score[1]);
+  const quality = "ABCD".indexOf(score[0]);
+
+  return condition * 10 + quality;
+}
+
+// 🫘 INVENTORY — QC EVOLUTION
+
+function getInventoryQCEvolution(originalScore, reinspectionScore) {
+
+  const original = cleanReinspectionValue(originalScore);
+  const latest = cleanReinspectionValue(reinspectionScore);
+
+  if (!/^[A-D][1-4]$/.test(latest)) {
+    return { text: "—", status: "neutral" };
+  }
+
+  if (!/^[A-D][1-4]$/.test(original)) {
+    return { text: "No Baseline QC", status: "neutral" };
+  }
+
+  const originalCondition = Number(original[1]);
+  const latestCondition = Number(latest[1]);
+
+  const originalQuality = "ABCD".indexOf(original[0]);
+  const latestQuality = "ABCD".indexOf(latest[0]);
+
+  const changes = [];
+
+  let improved = false;
+  let deteriorated = false;
+
+  if (latestCondition < originalCondition) {
+    changes.push("Condition Improved");
+    improved = true;
+  }
+
+  if (latestCondition > originalCondition) {
+    changes.push("Condition Deteriorated");
+    deteriorated = true;
+  }
+
+  if (latestQuality < originalQuality) {
+    changes.push("Quality Improved");
+    improved = true;
+  }
+
+  if (latestQuality > originalQuality) {
+    changes.push("Quality Deteriorated");
+    deteriorated = true;
+  }
+
+  let status = "neutral";
+
+  if (improved && deteriorated) {
+    status = "mixed";
+  } else if (deteriorated) {
+    status = "deteriorated";
+  } else if (improved) {
+    status = "improved";
+  }
+
+  const labels = {
+  improved: "Improved",
+  deteriorated: "Deteriorated",
+  mixed: "Mixed Changes",
+  neutral: "Unchanged"
+};
+
+return {
+  text: labels[status],
+  detail: changes.length ? changes.join(" / ") : "Unchanged",
+  status
+};
+}
+
+// 🫘 INVENTORY — REINSPECTION IDENTITY INDEX
+
+function buildInventoryReinspectionIndex(rows) {
+
+  const index = new Map();
+
+  rows.forEach(row => {
+
+    const pallet = cleanReinspectionValue(row.pallet);
+    const normalizedPallet = normalizeReinspectionPallet(pallet);
+    const po = cleanReinspectionValue(row.lot);
+    const lot = cleanReinspectionValue(row.gs1lot);
+    const grower = cleanReinspectionValue(row.grower);
+    const variety = cleanReinspectionValue(row.variety);
+
+    if (!pallet || !normalizedPallet || !lot || !grower || !variety) {
+      return;
+    }
+
+    const key = JSON.stringify([
+      po,
+      lot,
+      grower,
+      variety,
+      normalizedPallet
+    ]);
+
+    if (!index.has(key)) {
+      index.set(key, new Set());
+    }
+
+    index.get(key).add(pallet);
+
+  });
+
+  return index;
+}
+
+// 🫘 INVENTORY — ASSOCIATE REINSPECTIONS
+
+function associateInventoryReinspections(inventoryRows, reinspectionRows) {
+
+  const identityIndex = buildInventoryReinspectionIndex(inventoryRows);
+
+  let matchedRows = 0;
+  let ambiguousRows = 0;
+
+  const matchedPallets = new Set();
+
+  inventoryRows.forEach(row => {
+
+    row.reinspectionScore = "";
+    row.reinspectionDate = "";
+    row.reinspectionNote = "";
+
+    const pallet = cleanReinspectionValue(row.pallet);
+    const normalizedPallet = normalizeReinspectionPallet(pallet);
+    const po = cleanReinspectionValue(row.lot);
+    const lot = cleanReinspectionValue(row.gs1lot);
+    const grower = cleanReinspectionValue(row.grower);
+    const variety = cleanReinspectionValue(row.variety);
+
+    const receivingDate = String(row.receivingdate || "").slice(0, 10);
+
+    if (
+      !pallet ||
+      !normalizedPallet ||
+      !lot ||
+      !grower ||
+      !variety ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(receivingDate)
+    ) {
+      return;
+    }
+
+    const key = JSON.stringify([
+      po,
+      lot,
+      grower,
+      variety,
+      normalizedPallet
+    ]);
+
+    const identities = identityIndex.get(key);
+
+    let hasAmbiguity = false;
+
+    const candidates = reinspectionRows.filter(sample => {
+
+      const header = sample.qc_inspections || {};
+
+      const samplePallet = cleanReinspectionValue(sample.pallet_number);
+      const sampleLot = cleanReinspectionValue(sample.lot_number);
+      const sampleGrower = cleanReinspectionValue(sample.grower);
+      const sampleVariety = cleanReinspectionValue(sample.variety);
+
+      const date = String(
+        sample.inspection_date || header.inspection_date || ""
+      ).slice(0, 10);
+
+      const validIdentity =
+        samplePallet &&
+        sampleGrower === grower &&
+        sampleVariety === variety &&
+        (
+          sampleLot === lot ||
+          (po && sampleLot === `${po}-${lot}`)
+        );
+
+      const validDate =
+        /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+        date >= receivingDate;
+
+      if (!validIdentity || !validDate) {
+        return false;
+      }
+
+      if (getReinspectionScoreWeight(sample.qc_grade) < 0) {
+        return false;
+      }
+
+      if (samplePallet === pallet) {
+        return true;
+      }
+
+      if (normalizeReinspectionPallet(samplePallet) !== normalizedPallet) {
+        return false;
+      }
+
+      if (!identities || identities.size !== 1) {
+        hasAmbiguity = true;
+        return false;
+      }
+
+      return true;
+
+    });
+
+    if (hasAmbiguity) {
+      ambiguousRows++;
+    }
+
+    if (!candidates.length) {
+      return;
+    }
+
+    const getDate = sample => String(
+      sample.inspection_date ||
+      sample.qc_inspections?.inspection_date ||
+      ""
+    ).slice(0, 10);
+
+    const latestDate = candidates
+      .map(getDate)
+      .sort()
+      .at(-1);
+
+    const latestSamples = candidates.filter(
+      sample => getDate(sample) === latestDate
+    );
+
+    latestSamples.sort((a, b) =>
+      getReinspectionScoreWeight(b.qc_grade) -
+      getReinspectionScoreWeight(a.qc_grade)
+    );
+
+    row.reinspectionScore = cleanReinspectionValue(
+      latestSamples[0].qc_grade
+    );
+
+    row.reinspectionDate = latestDate;
+
+    row.reinspectionNote = [
+      ...new Set(
+        latestSamples
+          .map(sample => String(sample.comments || "").trim())
+          .filter(Boolean)
+      )
+    ].join(" | ");
+
+    matchedRows++;
+    matchedPallets.add(key);
+
+  });
+
+  console.log("🫘 INVENTORY — REINSPECTION ASSOCIATION:", {
+    totalSamples: reinspectionRows.length,
+    matchedRows,
+    matchedPallets: matchedPallets.size,
+    ambiguousRows
+  });
+
+  console.table(
+    inventoryRows
+      .filter(row => row.reinspectionScore)
+      .map(row => ({
+        pallet: row.pallet,
+        lot: row.gs1lot,
+        grower: row.grower,
+        inboundScore: row.qcScore || row.grade || "",
+        reinspectionScore: row.reinspectionScore,
+        reinspectionDate: row.reinspectionDate,
+        reinspectionNote: row.reinspectionNote
+      }))
+  );
+}
+
+async function loadInventoryReinspectionsFromSupabase() {
+
+  const allRows = [];
+  const batchSize = 500;
+
+  for (let start = 0; ; start += batchSize) {
+
+    const { data, error } = await supabaseClient
+      .from("qc_inspection_samples")
+      .select(`
+        id,
+        pallet_number,
+        lot_number,
+        grower,
+        commodity,
+        variety,
+        qc_grade,
+        inspection_date,
+        comments,
+        qc_inspections!inner (
+          id,
+          inspection_type,
+          inspection_date,
+          source_sheet_id,
+          po_number,
+          lot_number,
+          grower,
+          commodity,
+          variety
+        )
+      `)
+      .ilike("qc_inspections.inspection_type", "reinspection")
+      .gte("qc_inspections.inspection_date", "2026-07-13")
+      .order("id", { ascending: true })
+      .range(start, start + batchSize - 1);
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    allRows.push(...(data || []));
+
+    if (!data || data.length < batchSize) {
+      break;
+    }
+  }
+
+  console.log("🫘 INVENTORY — REINSPECTION SAMPLES:", allRows.length);
+
+  return allRows;
+}
 
 async function loadDecofrutScoresFromSupabase() {
   const { data: status, error: statusError } = await supabaseClient
