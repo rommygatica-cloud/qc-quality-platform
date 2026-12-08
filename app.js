@@ -5139,17 +5139,19 @@ groupedLines.forEach(group => {
           <span><strong>🌡 Set Temperature</strong></span>
 
           <input
-          type="text"
-          id="set-temp-${container.id}"
-          value="${container.set_temperature || ""}"
-          placeholder="e.g. 34°F"
-          />
+  type="text"
+  id="set-temp-${container.id}"
+  value="${container.set_temperature || ""}"
+  placeholder="e.g. 34°F"
+  ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_temperature") ? "disabled" : ""}
+/>
 
-          <button
-          class="secondaryBtn"
-          onclick="saveContainerSetTemperature('${container.id}')">
-          Save
-         </button>
+<button
+  class="secondaryBtn"
+  ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_temperature") ? "disabled" : ""}
+  onclick="saveContainerSetTemperature('${container.id}')">
+  Save
+</button>
          </div>
 
          ${pendingLotGroups.length ? `
@@ -5165,20 +5167,22 @@ groupedLines.forEach(group => {
          </span>
 
         <input
-          type="text"
-          placeholder="Enter Lot"
-          id="lot-${lines[0]?.container_id}-${g.commodity}-${g.variety}"
-        />
+  type="text"
+  placeholder="Enter Lot"
+  id="lot-${lines[0]?.container_id}-${g.commodity}-${g.variety}"
+  ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_lot") ? "disabled" : ""}
+/>
 
-        <button
-          class="secondaryBtn"
-          onclick="assignManifestLot(
-            '${lines[0]?.container_id}',
-            '${String(g.commodity).replace(/'/g, "\\'")}',
-            '${String(g.variety).replace(/'/g, "\\'")}'
-          )">
-          Assign Lot
-        </button>
+<button
+  class="secondaryBtn"
+  ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_lot") ? "disabled" : ""}
+  onclick="assignManifestLot(
+    '${lines[0]?.container_id}',
+    '${String(g.commodity).replace(/'/g, "\\'")}',
+    '${String(g.variety).replace(/'/g, "\\'")}'
+  )">
+  Assign Lot
+</button>
       </div>
     `).join("")}
   </div>
@@ -5338,6 +5342,13 @@ window.assignManifestLot = async function assignManifestLot(
   commodity,
   variety
 ) {
+    if (
+    typeof hasPermission !== "function" ||
+    !hasPermission("arrivals.edit_lot")
+  ) {
+    alert("You do not have permission to assign or modify Lot numbers.");
+    return;
+  }
   const inputId = `lot-${containerId}-${commodity}-${variety}`;
   const input = document.getElementById(inputId);
 
@@ -5434,6 +5445,13 @@ window.assignManifestLot = async function assignManifestLot(
 };
 
 window.saveContainerSetTemperature = async function saveContainerSetTemperature(containerId) {
+    if (
+    typeof hasPermission !== "function" ||
+    !hasPermission("arrivals.edit_temperature")
+  ) {
+    alert("You do not have permission to modify Set Temperature.");
+    return;
+  }
   const input = document.getElementById(`set-temp-${containerId}`);
 
   if (!input) {
@@ -6264,6 +6282,7 @@ ${currentArrivalView === "live" ? `
       type="checkbox"
       title="Packing List Uploaded"
       ${r.packing_list_uploaded ? "checked" : ""}
+      ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_packing_list") ? "disabled" : ""}
       onchange="updatePackingListUploaded('${r.id}', this.checked)"
       style="width:18px; height:18px; cursor:pointer;"
     >
@@ -6278,6 +6297,7 @@ ${currentArrivalView === "live" ? `
     placeholder="WH"
     class="${r.warehouse ? "arrival-field-filled" : ""}"
     data-id="${r.id}"
+    ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_warehouse") ? "disabled" : ""}
     onchange="window.updateArrivalField(this.dataset.id, 'warehouse', this.value)"
   >
 </td>
@@ -6288,6 +6308,7 @@ ${currentArrivalView === "live" ? `
     value="${r.warehouse_eta || ""}"
     class="${r.warehouse_eta ? "arrival-field-filled" : ""}"
     data-id="${r.id}"
+    ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_eta") ? "disabled" : ""}
     onchange="window.updateArrivalField(this.dataset.id, 'warehouse_eta', this.value)"
   >
 </td>
@@ -6299,6 +6320,7 @@ ${currentArrivalView === "live" ? `
     placeholder="Door"
     class="${r.door ? "arrival-field-filled" : ""}"
     data-id="${r.id}"
+    ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_door") ? "disabled" : ""}
     onchange="window.updateArrivalField(this.dataset.id, 'door', this.value)"
   >
 </td>
@@ -6332,7 +6354,7 @@ ${currentArrivalView === "live" ? `
     <td>
       <select
   data-id="${r.id}"
-  ${typeof hasPermission === "function" && !hasPermission("arrivals.edit_status") ? "disabled" : ""}
+${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_status") ? "disabled" : ""}
   onchange="window.updateArrivalField(this.dataset.id, 'status', this.value)">
         <option value="">Select Status</option>
         <option value="Expected" ${r.status === "Expected" ? "selected" : ""}>Expected</option>
@@ -6348,7 +6370,7 @@ ${currentArrivalView === "live" ? `
     <div style="display:flex; align-items:center; gap:4px; white-space:nowrap;">
       <select
   data-id="${r.id}"
-  ${typeof hasPermission === "function" && !hasPermission("arrivals.edit_priority") ? "disabled" : ""}
+${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_priority") ? "disabled" : ""}
   onchange="window.updateArrivalField(this.dataset.id, 'priority', this.value)">
         <option value="Low" ${r.priority === "Low" ? "selected" : ""}>Low</option>
         <option value="Normal" ${!r.priority || r.priority === "Normal" || r.priority === "High" ? "selected" : ""}>Normal</option>
@@ -6385,26 +6407,27 @@ ${currentArrivalView === "live" ? `
 }
 
 window.updateArrivalField = async function updateArrivalField(id, field, value) {
-    const requiredPermission = {
+  const requiredPermission = {
     status: "arrivals.edit_status",
     priority: "arrivals.edit_priority",
     eta: "arrivals.edit_eta",
     warehouse_eta: "arrivals.edit_eta",
-    door: "arrivals.edit_status"
+    warehouse: "arrivals.edit_warehouse",
+    door: "arrivals.edit_door"
 }[field];
 
-  if (
-    requiredPermission &&
-    typeof hasPermission === "function" &&
+if (
+    !requiredPermission ||
+    typeof hasPermission !== "function" ||
     !hasPermission(requiredPermission)
-  ) {
+) {
     console.warn(
-      `Permission denied: ${requiredPermission}`
+        `Permission denied: ${requiredPermission || field}`
     );
 
     alert("You do not have permission to modify this field.");
     return;
-  }
+}
   const {
   data: { user },
   error: userError
@@ -6504,7 +6527,14 @@ const updates = {
 
 // 🫘 ARRIVALS — PACKING LIST UPLOADED CHECKBOX
 window.updatePackingListUploaded = async function(containerId, isChecked) {
-
+  if (
+    typeof hasPermission !== "function" ||
+    !hasPermission("arrivals.edit_packing_list")
+  ) {
+    alert("You do not have permission to modify Packing List status.");
+    await loadInboundArrivals();
+    return;
+  }
   const { error } = await supabaseClient
     .from("arrival_containers")
     .update({
