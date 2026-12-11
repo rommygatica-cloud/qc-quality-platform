@@ -54,6 +54,26 @@ if (module === "push-items") {
         <option value="">All Commodities</option>
   </select>
 
+<!-- 🫘 QUALITY INTELLIGENCE — CONDITION FILTER -->
+
+<label for="pushConditionFilter"
+  style="display:block; font-weight:600; margin-top:16px; margin-bottom:8px;">
+  Current Condition
+</label>
+
+<select id="pushConditionFilter" style="
+  min-width:220px;
+  padding:12px;
+  border:1px solid #cbd5e1;
+  border-radius:10px;
+  background:white;
+  font-size:14px;
+">
+  <option value="">All Conditions (3 & 4)</option>
+  <option value="3">Condition 3 — Fair</option>
+  <option value="4">Condition 4 — Poor</option>
+</select>
+
   <!-- 🫘 QUALITY INTELLIGENCE — RECOMMENDATION FILTER -->
 
   <label for="pushRecommendationFilter"
@@ -126,11 +146,313 @@ if (module === "push-items") {
 // 🫘 PUSH ITEMS — LOAD CURRENT FAMOUS INVENTORY
 Promise.all([
   loadFamousInventoryFromSupabase(),
-  loadDecofrutScoresFromSupabase()
+  loadDecofrutScoresFromSupabase(),
+  loadInventoryReinspectionsFromSupabase(),
+  loadQualityIntelligenceDetails()
 ])
-  .then(([rows, qcRows]) => {
+  .then(([rows, qcRows, reinspectionRows, detailedQCRows]) => {
     inventoryExplorerRows = rows;
     associateDecofrutScores(qcRows);
+
+    // 🫘 QUALITY INTELLIGENCE — ASSOCIATE REINSPECTIONS
+    associateInventoryReinspections(rows, reinspectionRows);
+
+    // 🫘 QI — MATCH DETAILED QC TO CURRENT INVENTORY
+
+const qiClean = value =>
+  String(value ?? "").trim().toUpperCase();
+
+rows.forEach(r => {
+
+  r.qiSamples = [];
+
+  if (qiClean(r.commodity) !== "GP") return;
+
+  const pallet = qiClean(r.pallet);
+  const lot = qiClean(r.gs1lot);
+  const po = qiClean(r.lot);
+  const grower = qiClean(r.grower);
+  const variety = qiClean(r.variety);
+  const receivingDate =
+    String(r.receivingdate || "").slice(0, 10);
+
+  if (!pallet || !lot || !grower || !variety) return;
+
+  const matches = detailedQCRows.filter(s => {
+
+    const h = s.qc_inspections || {};
+
+    const sampleLot = qiClean(
+      s.lot_number || h.receiving_entry || h.lot_number
+    );
+
+    const sampleDate = String(
+      s.inspection_date || h.inspection_date || ""
+    ).slice(0, 10);
+
+    return (
+      qiClean(s.pallet_number) === pallet &&
+      qiClean(s.grower) === grower &&
+      qiClean(s.variety) === variety &&
+      (
+        sampleLot === lot ||
+        (po && sampleLot === `${po}-${lot}`)
+      ) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(receivingDate) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(sampleDate) &&
+      sampleDate >= receivingDate &&
+      (!h.po_number || qiClean(h.po_number) === po)
+    );
+
+  });
+
+  const reinspectionMatches = detailedQCRows.filter(s =>
+  (r.reinspectionSampleIds || []).includes(s.id)
+);
+
+r.qiSamples = [
+  ...new Map(
+    [...matches, ...reinspectionMatches]
+      .map(s => [s.id, s])
+  ).values()
+];
+r.qiInboundSamples = r.qiSamples.filter(s =>
+  s.qc_inspections?.inspection_type === "Inbound"
+);
+
+r.qiReinspectionSamples = reinspectionMatches;
+
+r.qiCurrentSamples = r.qiReinspectionSamples.length
+  ? r.qiReinspectionSamples
+  : r.qiInboundSamples;
+
+});
+
+console.table(
+  rows
+    .filter(r => r.reinspectionScore)
+    .map(r => ({
+      pallet: r.pallet,
+      lot: r.gs1lot,
+      score: r.reinspectionScore,
+      sampleIds: r.reinspectionSampleIds.length,
+      matchedSamples: detailedQCRows.filter(s =>
+        r.reinspectionSampleIds.includes(s.id)
+      ).length,
+      defects: detailedQCRows
+        .filter(s =>
+          r.reinspectionSampleIds.includes(s.id)
+        )
+        .flatMap(s => s.qc_inspection_defects || [])
+        .length
+    }))
+);
+
+console.log("🫘 QI — PALLET MATCH COVERAGE:", {
+  inbound: rows.filter(r =>
+    qiClean(r.commodity) === "GP" &&
+    detailedQCRows.some(s =>
+      s.qc_inspections?.inspection_type === "Inbound" &&
+      qiClean(s.pallet_number) === qiClean(r.pallet)
+    )
+  ).length,
+
+  reinspection: rows.filter(r =>
+    qiClean(r.commodity) === "GP" &&
+    detailedQCRows.some(s =>
+      s.qc_inspections?.inspection_type === "Reinspection" &&
+      qiClean(s.pallet_number) === qiClean(r.pallet)
+    )
+  ).length
+});
+
+console.log("🫘 QI — SAMPLE STRUCTURE:", {
+  inbound: detailedQCRows.find(
+    s => s.qc_inspections?.inspection_type === "Inbound"
+  ),
+  reinspection: detailedQCRows.find(
+    s => s.qc_inspections?.inspection_type === "Reinspection"
+  ),
+  inventory: rows.find(
+    r => qiClean(r.commodity) === "GP" &&
+         r.qiSamples.length === 0
+  )
+});
+console.log("🫘 QI — DETAILED MATCHING:", {
+  grapeInventoryRows: rows.filter(
+    r => qiClean(r.commodity) === "GP"
+  ).length,
+
+  matchedRows: rows.filter(
+    r => r.qiSamples.length > 0
+  ).length,
+
+  matchedWithDefects: rows.filter(
+    r => r.qiSamples.some(
+      s => s.qc_inspection_defects?.length > 0
+    )
+  ).length
+});
+
+    console.log("🫘 QI — DEFECT COVERAGE:", {
+  totalSamples: detailedQCRows.length,
+  inbound: detailedQCRows.filter(
+    s => s.qc_inspections?.inspection_type === "Inbound"
+  ).length,
+  reinspections: detailedQCRows.filter(
+    s => s.qc_inspections?.inspection_type === "Reinspection"
+  ).length,
+  samplesWithDefects: detailedQCRows.filter(
+    s => s.qc_inspection_defects?.length > 0
+  ).length
+});
+
+    console.log("🫘 QUALITY INTELLIGENCE — REINSPECTIONS:", {
+      totalSamples: reinspectionRows.length,
+      matchedInventoryRows: rows.filter(
+        r => r.reinspectionScore
+      ).length
+    });
+
+// 🫘 QI — DEFECT DICTIONARY AUDIT
+
+const qiDefectDictionary = new Map();
+
+detailedQCRows.forEach(sample => {
+
+  (sample.qc_inspection_defects || []).forEach(defect => {
+
+    const name = String(defect.defect_name || "").trim();
+    const unit = String(defect.unit || "").trim();
+    const key = JSON.stringify([name, unit]);
+
+    if (!qiDefectDictionary.has(key)) {
+      qiDefectDictionary.set(key, {
+        defect: name,
+        unit: unit || "Not specified",
+        records: 0,
+        positiveRecords: 0
+      });
+    }
+
+    const entry = qiDefectDictionary.get(key);
+
+    entry.records++;
+
+    if (Number(defect.defect_value) > 0) {
+      entry.positiveRecords++;
+    }
+
+  });
+
+});
+
+console.log("🫘 QI — DEFECT DICTIONARY");
+
+console.table(
+  [...qiDefectDictionary.values()]
+    .sort((a, b) => a.defect.localeCompare(b.defect))
+);
+
+// 🫘 QI — MAIN CONCERNS ENGINE
+
+function getQIConcernName(name) {
+
+  const text = qiClean(name);
+
+  if (/DECAY|ROTTEN|SLIP SKIN/.test(text))
+    return "Decay";
+
+  if (/WATER.?BERR/.test(text))
+    return "Waterberries";
+
+  if (/WET.*STICKY/.test(text))
+    return "Wet & Sticky";
+
+  if (/SHATTER/.test(text) && !/WEIGHT/.test(text))
+    return "Shatter";
+
+  if (/SPLIT|CRACK/.test(text))
+    return "Splits / Cracking";
+
+  if (/MILDEW/.test(text))
+    return "Mildew";
+
+  if (/FREEZE|FREEZING/.test(text))
+    return "Freeze Damage";
+
+  if (/SOFT/.test(text))
+    return "Soft Berries";
+
+  if (/WEAK.*BUNCH/.test(text))
+    return "Weak Bunches";
+
+  if (/GLASSY/.test(text))
+    return "Glassy Berries";
+
+  if (/STEM.*DAMAGE|DRY.*STEM/.test(text))
+    return "Stem Damage";
+
+  if (/LOW.*BRIX/.test(text))
+    return "Low Brix";
+
+  if (/SCARRING/.test(text))
+    return "Scarring";
+
+  return "";
+}
+
+rows.forEach(r => {
+
+  const concerns = new Set();
+
+  (r.qiCurrentSamples || []).forEach(sample => {
+
+    (sample.qc_inspection_defects || []).forEach(defect => {
+
+      if (!(Number(defect.defect_value) > 0)) return;
+
+      const concern = getQIConcernName(
+        defect.defect_name
+      );
+
+      if (concern) concerns.add(concern);
+
+    });
+
+    const comments = qiClean(sample.comments);
+
+    if (/LOW.*BRIX/.test(comments))
+      concerns.add("Low Brix");
+
+  });
+
+  r.qiMainConcerns = [...concerns];
+
+});
+
+console.log("🫘 QI — MAIN CONCERNS:", {
+  rowsWithConcerns: rows.filter(
+    r => r.qiMainConcerns.length > 0
+  ).length
+});
+
+console.table(
+  rows
+    .filter(r => r.qiMainConcerns.length > 0)
+    .slice(0, 15)
+    .map(r => ({
+      pallet: r.pallet,
+      lot: r.gs1lot,
+      variety: r.variety,
+      score: r.reinspectionScore || r.qcScore,
+      source: r.qiReinspectionSamples?.length
+        ? "Reinspection"
+        : "Inbound",
+      concerns: r.qiMainConcerns.join(", ")
+    }))
+);
+
     // 🫘 PUSH ITEMS — DYNAMIC COMMODITY SELECTOR
 
 const commodityNames = {
@@ -242,6 +564,8 @@ const showBoxes =
 // 🫘 PUSH ITEMS — DYNAMIC CONDITION 4 FILTER
 
 const selectedCommodity = commodityFilter?.value || "";
+const selectedCondition =
+  document.getElementById("pushConditionFilter")?.value || "";
 
 // 🫘 PUSH ITEMS — QC COVERAGE
 
@@ -275,8 +599,9 @@ const pushRows = rows.filter(r => {
   const commodity = String(r.commodity || "")
     .trim().toUpperCase();
 
-  const score = String(r.qcScore || "")
-    .trim().toUpperCase();
+  const score = String(
+  r.reinspectionScore || r.qcScore || ""
+).trim().toUpperCase();
 
   const matchesCommodity =
     !selectedCommodity ||
@@ -297,7 +622,8 @@ const matchesRecommendation =
   );
 
 return matchesCommodity &&
-  /^[A-D]4$/.test(score) &&
+  /^[A-D][34]$/.test(score) &&
+  (!selectedCondition || score[1] === selectedCondition) &&
   matchesRecommendation;
 
 });
@@ -340,6 +666,82 @@ const pushSummary = groupInventoryRows(pushRows, [
 ]);
 
 pushSummary.sort((a, b) => b.totalBoxes - a.totalBoxes);
+// 🫘 QI — GROUP MAIN CONCERNS
+
+// 🫘 QI — TOTAL INVENTORY BY PRODUCT GROUP
+
+const totalBoxesByGroup = new Map();
+
+rows.forEach(row => {
+
+  const key = getPushGroupKey(row);
+
+  totalBoxesByGroup.set(
+    key,
+    (totalBoxesByGroup.get(key) || 0) +
+    (Number(row.boxes) || 0)
+  );
+
+});
+
+pushSummary.forEach(group => {
+
+  const key = JSON.stringify(group.values);
+
+  group.totalLotBoxes =
+    totalBoxesByGroup.get(key) || 0;
+
+  group.priorityBoxes = group.totalBoxes;
+
+  group.riskPercentage = group.totalLotBoxes
+    ? (group.priorityBoxes / group.totalLotBoxes) * 100
+    : 0;
+
+});
+
+console.table(
+  pushSummary.slice(0, 10).map(group => ({
+    lot: group.values[4],
+    totalLotBoxes: group.totalLotBoxes,
+    priorityBoxes: group.priorityBoxes,
+    riskPercentage: group.riskPercentage.toFixed(1) + "%"
+  }))
+);
+
+const concernsByGroup = new Map();
+
+pushRows.forEach(row => {
+
+  const key = getPushGroupKey(row);
+
+  if (!concernsByGroup.has(key)) {
+    concernsByGroup.set(key, new Set());
+  }
+
+  const concerns = concernsByGroup.get(key);
+
+  (row.qiMainConcerns || []).forEach(concern =>
+    concerns.add(concern)
+  );
+
+});
+
+pushSummary.forEach(group => {
+
+  const key = JSON.stringify(group.values);
+
+  group.mainConcerns = [
+    ...(concernsByGroup.get(key) || [])
+  ].join(", ");
+
+});
+
+console.log("🫘 QI — GROUP CONCERNS:", {
+  totalGroups: pushSummary.length,
+  groupsWithConcerns: pushSummary.filter(
+    g => g.mainConcerns
+  ).length
+});
 
 console.log("🫘 PUSH ITEMS SUMMARY:", pushSummary);
 
@@ -347,14 +749,14 @@ console.log("🫘 PUSH ITEMS SUMMARY:", pushSummary);
       <div class="qaKpiGrid">
   <article class="stat">
     <b>${uniquePushPallets.size.toLocaleString("en-US")}</b>
-<span>Condition 4 Pallets</span>
+<span>Condition 3 & 4 Pallets</span>
   </article>
 
   <article class="stat">
     <b style="color:#dc2626;">
       ${totalBoxes.toLocaleString("en-US")}
     </b>
-    <span>Condition 4 Boxes</span>
+    <span>Condition 3 & 4 Boxes</span>
   </article>
 
   <article class="stat">
@@ -378,7 +780,7 @@ console.log("🫘 PUSH ITEMS SUMMARY:", pushSummary);
 
       <!-- 🫘 PUSH ITEMS — SUMMARY TABLE -->
 <h3 style="margin-top:28px;">
-  📋 Condition 4 Inventory Summary
+  📋 Condition 3 & 4 Inventory Summary
 </h3>
 
 <p style="color:#64748b; margin-bottom:16px;">
@@ -422,8 +824,13 @@ ${commodityRows.length > scoredRows.length ? `
         <th>Size</th>
         <th>Package</th>
         ${showPallets ? "<th>Pallets</th>" : ""}
-        ${showBoxes ? "<th>Boxes</th>" : ""}
-      <th>QC Recommendation</th>
+        ${showBoxes ? `
+  <th>Total Group Boxes</th>
+  <th>Priority Boxes</th>
+  <th>Priority %</th>
+` : ""}
+       <th>Main Concerns</th>
+       <th>QC Recommendation</th>
       </tr>
     </thead>
 
@@ -443,10 +850,21 @@ ${commodityRows.length > scoredRows.length ? `
 ` : ""}
 
 ${showBoxes ? `
+  <td>
+    ${group.totalLotBoxes.toLocaleString("en-US")}
+  </td>
+
   <td style="font-weight:600; color:#dc2626;">
-    ${group.totalBoxes.toLocaleString("en-US")}
+    ${group.priorityBoxes.toLocaleString("en-US")}
+  </td>
+
+  <td style="font-weight:600;">
+    ${group.riskPercentage.toFixed(1)}%
   </td>
 ` : ""}
+<td style="min-width:200px; color:#475569; font-size:13px;">
+  ${escapeHtml(group.mainConcerns || "No detailed QC data")}
+</td>
           <td>
   <select
     class="pushRecommendationSelect"
@@ -479,16 +897,28 @@ ${showBoxes ? `
 
     ${showBoxes ? `
   <tfoot>
-    <tr style="font-weight:700; background:#f8fafc;">
-      <td colspan="${7 + (showPallets ? 1 : 0)}">
-        Total Priority Inventory (Boxes)
-      </td>
-      <td style="color:#dc2626;">
-        ${totalBoxes.toLocaleString("en-US")}
-      </td>
-      <td></td>
-    </tr>
-  </tfoot>
+  <tr style="font-weight:700; background:#f8fafc;">
+
+    <td colspan="${7 + (showPallets ? 1 : 0)}">
+      Total Priority Inventory
+    </td>
+
+    <td>
+      ${pushSummary.reduce(
+        (sum, g) => sum + g.totalLotBoxes, 0
+      ).toLocaleString("en-US")}
+    </td>
+
+    <td style="color:#dc2626;">
+      ${totalBoxes.toLocaleString("en-US")}
+    </td>
+
+    <td></td>
+    <td></td>
+    <td></td>
+
+  </tr>
+</tfoot>
 ` : ""}
 
   </table>
@@ -680,8 +1110,21 @@ const groupedEmailTables = emailSections.map(section => {
     sectionFooter.cells[0].textContent =
       `Total ${section.name} (Boxes)`;
 
-    sectionFooter.cells[1].textContent =
-      sectionBoxes.toLocaleString("en-US");
+    const sectionTotalBoxes = sectionGroups.reduce(
+  (sum, group) => sum + group.totalLotBoxes,
+  0
+);
+
+sectionFooter.cells[1].textContent =
+  sectionTotalBoxes.toLocaleString("en-US");
+
+sectionFooter.cells[2].textContent =
+  sectionBoxes.toLocaleString("en-US");
+
+sectionFooter.cells[3].textContent =
+  sectionTotalBoxes
+    ? ((sectionBoxes / sectionTotalBoxes) * 100).toFixed(1) + "%"
+    : "0.0%";
   }
 
   return `
@@ -802,7 +1245,13 @@ document.getElementById("pushItemsExportBtn")
   "Size": group.values[5],
   "Package": group.values[6],
   "Pallets": group.palletCount,
-  "Boxes": group.totalBoxes
+ "Total Group Boxes": group.totalLotBoxes,
+"Priority Boxes": group.priorityBoxes,
+"Priority %": Number(group.riskPercentage.toFixed(1)),
+"Main Concerns": group.mainConcerns || "No detailed QC data",
+"QC Recommendation": getPushRecommendation(
+  JSON.stringify(group.values)
+)
 }));
 
     const worksheet = XLSX.utils.json_to_sheet(exportRows);
@@ -816,7 +1265,11 @@ worksheet["!cols"] = [
   { wch: 10 }, // Size
   { wch: 16 }, // Package
   { wch: 12 }, // Pallets
-  { wch: 14 }  // Boxes
+  { wch: 20 }, // Total Group Boxes
+{ wch: 18 }, // Priority Boxes
+{ wch: 14 }, // Priority %
+  { wch: 45 }, // Main Concerns
+  { wch: 24 }  // QC Recommendation
 ];
 
 // Enable Excel filters
@@ -849,6 +1302,8 @@ commodityFilter?.addEventListener(
   "change",
   renderPushItemsReport
 );
+document.getElementById("pushConditionFilter")
+  ?.addEventListener("change", renderPushItemsReport);
 
 // 🫘 PUSH ITEMS — VISIBILITY EVENTS
 
@@ -2829,6 +3284,7 @@ function associateInventoryReinspections(inventoryRows, reinspectionRows) {
     row.reinspectionScore = "";
     row.reinspectionDate = "";
     row.reinspectionNote = "";
+    row.reinspectionSampleIds = [];
 
     const pallet = cleanReinspectionValue(row.pallet);
     const normalizedPallet = normalizeReinspectionPallet(pallet);
@@ -2946,6 +3402,9 @@ function associateInventoryReinspections(inventoryRows, reinspectionRows) {
     );
 
     row.reinspectionDate = latestDate;
+    row.reinspectionSampleIds = latestSamples.map(
+  sample => sample.id
+);
 
     row.reinspectionNote = [
       ...new Set(
@@ -2980,6 +3439,70 @@ function associateInventoryReinspections(inventoryRows, reinspectionRows) {
         reinspectionNote: row.reinspectionNote
       }))
   );
+}
+
+// 🫘 QUALITY INTELLIGENCE — LOAD QC SAMPLES & DEFECTS
+
+async function loadQualityIntelligenceDetails() {
+
+  const allRows = [];
+  const batchSize = 300;
+
+  for (let start = 0; ; start += batchSize) {
+
+    const { data, error } = await supabaseClient
+      .from("qc_inspection_samples")
+      .select(`
+        id,
+        inspection_id,
+        sample_number,
+        pallet_number,
+        lot_number,
+        grower,
+        commodity,
+        variety,
+        size,
+        pack_style,
+        qc_grade,
+        quality,
+        condition,
+        inspection_date,
+        comments,
+        qc_inspections!inner (
+          id,
+          inspection_type,
+          inspection_date,
+          po_number,
+          lot_number,
+          receiving_entry,
+          location,
+          source_sheet_id
+        ),
+        qc_inspection_defects (
+          defect_name,
+          defect_value,
+          unit
+        )
+      `)
+      .ilike("commodity", "Grapes")
+      .in("qc_inspections.inspection_type", [
+        "Inbound",
+        "Reinspection"
+      ])
+      .gte("qc_inspections.inspection_date", "2026-07-13")
+      .order("id", { ascending: true })
+      .range(start, start + batchSize - 1);
+
+    if (error) throw error;
+
+    allRows.push(...(data || []));
+
+    if (!data || data.length < batchSize) break;
+  }
+
+  console.log("🫘 QI — DETAILED QC SAMPLES:", allRows.length);
+
+  return allRows;
 }
 
 async function loadInventoryReinspectionsFromSupabase() {

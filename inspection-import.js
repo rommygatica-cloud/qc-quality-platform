@@ -1530,6 +1530,15 @@ window.groupInspectionDryRunBySheet =
   groupInspectionDryRunBySheet;
 
   async function saveSingleInspectionGroup(group) {
+      if (
+    typeof hasPermission !== "function" ||
+    !hasPermission("inspections.import")
+  ) {
+    throw new Error(
+      "You do not have permission to import QC inspections."
+    );
+  }
+  
   if (!group || !group.sourceSheetId || !group.records?.length) {
     throw new Error("Invalid inspection group.");
   }

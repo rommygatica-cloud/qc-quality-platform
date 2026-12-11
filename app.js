@@ -145,7 +145,25 @@ function show(id) {
 
     // 🫘 DASHBOARD — LOAD EASTERN PROPAK INVENTORY
   if (id === "dashboard") {
-    renderDashboardTodayArrivals();
+  renderDashboardTodayArrivals();
+  const inventoryCard = $("dashboardEasternInventory");
+
+  if (inventoryCard) {
+    const canViewInventory =
+      typeof hasPermission === "function" &&
+      hasPermission("inventory.view");
+
+    inventoryCard.style.display = canViewInventory ? "" : "none";
+
+    if (!canViewInventory) {
+      inventoryCard.innerHTML = "";
+    }
+  }
+
+  if (
+    typeof hasPermission === "function" &&
+    hasPermission("inventory.view")
+  ) {
     loadFamousInventoryFromSupabase()
       .then(rows => {
         renderDashboardEasternInventory(rows);
@@ -154,6 +172,7 @@ function show(id) {
         console.error("❌ Dashboard inventory load failed:", error);
       });
   }
+}
 
   document.querySelectorAll(".nav").forEach(n =>
     n.classList.toggle("active", n.dataset.view === id)
@@ -579,13 +598,33 @@ const arrivalSummary = [...arrivalGroups.values()];
 }
 
 function renderDashboard() {
+
+    const inventoryCard = $("dashboardEasternInventory");
+
+  if (inventoryCard) {
+    const canViewInventory =
+      typeof hasPermission === "function" &&
+      hasPermission("inventory.view");
+
+    inventoryCard.style.display = canViewInventory ? "" : "none";
+
+    if (!canViewInventory) {
+      inventoryCard.innerHTML = "";
+    }
+  }
+
   // 🫘 LOAD DASHBOARD DATA ON INITIAL OPEN
 renderDashboardTodayArrivals();
 renderDashboardWeeklyArrivals();
 
-loadFamousInventoryFromSupabase()
-  .then(rows => renderDashboardEasternInventory(rows))
-  .catch(error => console.error("Dashboard inventory error:", error));
+if (
+  typeof hasPermission === "function" &&
+  hasPermission("inventory.view")
+) {
+  loadFamousInventoryFromSupabase()
+    .then(rows => renderDashboardEasternInventory(rows))
+    .catch(error => console.error("Dashboard inventory error:", error));
+}
   if ($("defectCount")) $("defectCount").textContent = defects.length;
   if ($("tolCount")) $("tolCount").textContent = docs.tolerances.length;
   if ($("specCount")) $("specCount").textContent = docs.specs.length;
@@ -3736,6 +3775,7 @@ return;
             <p>Inbound QC inspection data and analysis.</p>
           </div>
         </div>
+        ${typeof hasPermission === "function" && hasPermission("inspections.import") ? `
         <div class="qaToolbar">
         <select id="inspectionImportType"
   style="padding:11px 16px; margin-right:12px; border:1px solid #e2e8f0; border-radius:10px; background:#ffffff; color:#334155; font-size:14px; cursor:pointer; outline:none;">
@@ -3753,6 +3793,7 @@ return;
     />
   </label>
 </div>
+` : ""}
       </section>
     `;
 
@@ -3784,6 +3825,14 @@ window.previewInspectionImport = async function previewInspectionImport() {
     alert("Please select an inspection file.");
     return;
   }
+
+if (
+  typeof hasPermission !== "function" ||
+  !hasPermission("inspections.import")
+) {
+  alert("You do not have permission to import QC inspections.");
+  return;
+}
 
   const inspectionType = $("inspectionImportType")?.value || "inbound";
   const rows = await window.buildInspectionDryRun(previewFile, inspectionType);
@@ -4194,6 +4243,17 @@ async function linkPendingDecofrutInspections() {
 
   // SAFETY SWITCH — keep FALSE until testing is completed
   const APPLY_LINKS = false;
+
+if (
+  APPLY_LINKS &&
+  (
+    typeof hasPermission !== "function" ||
+    !hasPermission("inspections.link_arrival")
+  )
+) {
+  console.warn("Permission denied: inspections.link_arrival");
+  return;
+}
 
   console.log("🔗 Checking pending Decofrut inspections...");
 
@@ -6701,6 +6761,14 @@ No users found.
 
 window.openAdminAddUser = async function openAdminAddUser() {
 
+  if (
+    typeof hasPermission !== "function" ||
+    !hasPermission("admin.manage_users")
+  ) {
+    alert("You do not have permission to create users.");
+    return;
+  }
+
   const { data: roleTemplates, error: roleTemplatesError } =
     await supabaseClient
       .from("role_templates")
@@ -6728,6 +6796,17 @@ window.openAdminAddUser = async function openAdminAddUser() {
     </div>
 
     <div style="display:grid; gap:16px; margin-top:24px;">
+<div>
+  <label for="adminNewUserFullName"><b>Full Name</b></label>
+  <input
+    id="adminNewUserFullName"
+    type="text"
+    placeholder="First and last name"
+    autocomplete="off"
+    maxlength="150"
+    style="width:100%; margin-top:6px;"
+  >
+</div>
 
       <div>
         <label><b>Email</b></label>
@@ -6738,7 +6817,29 @@ window.openAdminAddUser = async function openAdminAddUser() {
           style="width:100%; margin-top:6px;"
         >
       </div>
+<div>
+  <label for="adminNewUserPassword"><b>Password</b></label>
+  <input
+    id="adminNewUserPassword"
+    type="password"
+    placeholder="Minimum 8 characters"
+    autocomplete="new-password"
+    minlength="8"
+    style="width:100%; margin-top:6px;"
+  >
+</div>
 
+<div>
+  <label for="adminNewUserConfirmPassword"><b>Confirm Password</b></label>
+  <input
+    id="adminNewUserConfirmPassword"
+    type="password"
+    placeholder="Re-enter password"
+    autocomplete="new-password"
+    minlength="8"
+    style="width:100%; margin-top:6px;"
+  >
+</div>
       <div>
         <label><b>Access Group</b></label>
         <select
@@ -6798,12 +6899,33 @@ accessGroupSelect.onchange = () => {
   roleSelect.disabled = !accessGroup;
 };
   $("adminCreateUserBtn").onclick = async () => {
+const fullName = $("adminNewUserFullName").value.trim();
+const password = $("adminNewUserPassword").value;
+const confirmPassword = $("adminNewUserConfirmPassword").value;
     const email = $("adminNewUserEmail").value.trim().toLowerCase();
     const roleTemplateId = $("adminNewUserRole").value;
 
     const selectedTemplate = roleTemplates.find(
       role => role.id === roleTemplateId
     );
+
+if (!fullName) {
+  alert("Please enter the user's full name.");
+  return;
+}
+
+const passwordBytes = new TextEncoder().encode(password).length;
+
+if (Array.from(password).length < 8 || passwordBytes > 72) {
+  alert("Password must contain at least 8 characters and cannot exceed 72 bytes.");
+  return;
+}
+
+if (password !== confirmPassword) {
+  alert("Passwords do not match.");
+  return;
+}
+
 
 if (!email || !selectedTemplate) {
   alert("Please enter an email and select a role.");
@@ -6816,19 +6938,34 @@ if (!email || !selectedTemplate) {
       role: selectedTemplate?.role_name,
       role_template_id: selectedTemplate?.id
     });
+
+    const createBtn = $("adminCreateUserBtn");
+
+if (createBtn.disabled) return;
+
+createBtn.disabled = true;
+createBtn.textContent = "Creating user...";
+try {
+
     const { data, error } = await supabaseClient.functions.invoke(
-  "invite-qc-user",
+  "manage-qc-users",
   {
     body: {
+      action: "create_user",
       email,
-      role_template_id: selectedTemplate?.id
+      password,
+      full_name: fullName,
+      role_template_id: selectedTemplate.id
     }
   }
 );
 
-console.log("📨 INVITE RESULT:", data, error);
+console.log("🫘 CREATE USER RESULT:", {
+  success: data?.ok === true,
+  error: error?.name || null
+});
 if (error) {
-  console.error("Invite user error:", error);
+  console.error("Create user error:", error?.name);
 
   if (error.context?.status === 409) {
     alert("User already exists in QC Hub.");
@@ -6839,9 +6976,31 @@ if (error) {
   return;
 }
 
-alert(`Invitation sent to ${email}`);
+if (data?.ok !== true || !data?.user?.id) {
+  alert("Account creation could not be confirmed. Please check the user list before retrying.");
+  return;
+}
+
+alert("User created successfully. The account is ready to sign in.");
 $("modal").close();
 await loadAdminUsers();
+
+} catch (err) {
+  console.error("Create user unexpected error:", err?.name);
+
+  alert("Unable to confirm account creation. Please check the user list before retrying.");
+
+} finally {
+  const passwordInput = $("adminNewUserPassword");
+  const confirmPasswordInput = $("adminNewUserConfirmPassword");
+
+  if (passwordInput) passwordInput.value = "";
+  if (confirmPasswordInput) confirmPasswordInput.value = "";
+
+  createBtn.disabled = false;
+  createBtn.textContent = "Create User";
+}
+
   };
 };
 
@@ -7153,6 +7312,14 @@ window.openAdminUserManage = async function openAdminUserManage(userRoleId) {
           Cancel
         </button>
 
+<button
+  type="button"
+  class="secondaryBtn"
+  onclick="openAdminResetPassword('${user.id}')"
+>
+  🔑 Reset Password
+</button>
+
         <button
           class="primaryBtn"
           onclick="saveAdminUserPermissions('${user.id}')"
@@ -7166,6 +7333,209 @@ window.openAdminUserManage = async function openAdminUserManage(userRoleId) {
   `;
 
   $("modal").showModal();
+};
+
+// 🫘 ADMINISTRATION — RESET USER PASSWORD
+
+window.openAdminResetPassword = async function openAdminResetPassword(userRoleId) {
+
+  if (
+    typeof hasPermission !== "function" ||
+    !hasPermission("admin.manage_users")
+  ) {
+    alert("You do not have permission to reset passwords.");
+    return;
+  }
+  const { data: user, error } = await supabaseClient
+    .from("user_roles")
+    .select("id, email, full_name, auth_user_id, is_active")
+    .eq("id", userRoleId)
+    .single();
+
+  if (error || !user) {
+    alert("Unable to load user information.");
+    return;
+  }
+    const protectedAdminIds = [
+    "493e5231-29f5-4e99-9c07-2df2b6ffc68c",
+    "1ac96499-ef7c-4634-aa19-48e823403920"
+  ];
+
+  if (protectedAdminIds.includes(user.auth_user_id)) {
+    alert("Administrator accounts are protected from password resets.");
+    return;
+  }
+
+  if (!user.is_active) {
+    alert("Cannot reset password for an inactive user.");
+    return;
+  }
+
+  if (!user.auth_user_id) {
+    alert("This user has no linked authentication account.");
+    return;
+  }
+    $("modalContent").innerHTML = `
+    <div class="adminPermissionModal">
+
+      <div class="adminPermissionHeader">
+        <div>
+          <h2>🔑 Reset Password</h2>
+          <p>Set a new password for this user.</p>
+        </div>
+      </div>
+
+      <div style="background:#f8fafc; padding:16px; border-radius:12px; margin:20px 0;">
+        <strong>${escapeHtml(user.full_name || user.email)}</strong>
+        <div style="color:#64748b; margin-top:6px;">
+          ${escapeHtml(user.email)}
+        </div>
+      </div>
+
+      <div style="display:grid; gap:16px;">
+
+        <div>
+          <label for="adminResetPassword"><b>New Password</b></label>
+          <input
+            id="adminResetPassword"
+            type="password"
+            autocomplete="new-password"
+            placeholder="Minimum 8 characters"
+            minlength="8"
+            style="width:100%; margin-top:6px;"
+          >
+        </div>
+
+        <div>
+          <label for="adminResetConfirmPassword"><b>Confirm Password</b></label>
+          <input
+            id="adminResetConfirmPassword"
+            type="password"
+            autocomplete="new-password"
+            placeholder="Re-enter new password"
+            minlength="8"
+            style="width:100%; margin-top:6px;"
+          >
+        </div>
+
+        <div style="background:#fffbeb; border:1px solid #fde68a; padding:12px; border-radius:10px; color:#92400e; font-size:13px;">
+          ⚠️ The previous password will no longer work.
+          Existing sessions will no longer be renewable.
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:10px;">
+
+          <button
+            type="button"
+            class="secondaryBtn"
+            id="adminResetCancelBtn"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="button"
+            class="primaryBtn"
+            id="adminResetPasswordBtn"
+          >
+            Reset Password
+          </button>
+
+        </div>
+
+      </div>
+    </div>
+  `;
+    $("adminResetCancelBtn").onclick = async () => {
+
+    $("adminResetPassword").value = "";
+    $("adminResetConfirmPassword").value = "";
+
+    $("modal").close();
+
+    await openAdminUserManage(userRoleId);
+
+  };
+    $("adminResetPasswordBtn").onclick = async () => {
+
+    const passwordInput = $("adminResetPassword");
+    const confirmPasswordInput = $("adminResetConfirmPassword");
+
+    const password = passwordInput.value;
+    const confirmPassword = confirmPasswordInput.value;
+
+    const passwordBytes =
+      new TextEncoder().encode(password).length;
+
+    if (Array.from(password).length < 8 || passwordBytes > 72) {
+      alert("Password must contain at least 8 characters and cannot exceed 72 bytes.");
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      alert("Passwords do not match.");
+      return;
+    }
+const resetBtn = $("adminResetPasswordBtn");
+    const cancelBtn = $("adminResetCancelBtn");
+
+    if (resetBtn.disabled) return;
+
+    const confirmed = window.confirm(
+      `Are you sure you want to reset the password for ${user.email}?`
+    );
+
+    if (!confirmed) return;
+
+    resetBtn.disabled = true;
+    cancelBtn.disabled = true;
+
+    resetBtn.textContent = "Resetting password...";
+        try {
+
+      const { data, error } =
+        await supabaseClient.functions.invoke("manage-qc-users", {
+          body: {
+            action: "reset_password",
+            user_role_id: userRoleId,
+            password: password
+          }
+        });
+
+      if (error || data?.ok !== true) {
+        alert("Unable to confirm password reset. Administrator review required.");
+        return;
+      }
+
+      if (data.warning) {
+        alert(data.message + "\n\nWarning: " + data.warning);
+      } else {
+        alert("Password reset successfully.");
+      }
+
+      if ($("adminResetPasswordBtn") === resetBtn) {
+        $("modal").close();
+        await openAdminUserManage(userRoleId);
+      }
+
+    } catch (err) {
+
+      console.error("Reset password error:", err?.name);
+
+      alert("Unable to confirm password reset. Please verify before retrying.");
+
+    } finally {
+
+      passwordInput.value = "";
+      confirmPasswordInput.value = "";
+
+      resetBtn.disabled = false;
+      cancelBtn.disabled = false;
+
+      resetBtn.textContent = "Reset Password";
+
+    }
+  };
 };
 
 window.updateAdminPermissionPreview =

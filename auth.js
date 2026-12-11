@@ -736,11 +736,16 @@ async function checkAuth() {
 
   setTimeout(() => {
 
-    applyRoleAccess(role);
+  applyRoleAccess(role);
 
-    applyPermissionAccess();
+  applyPermissionAccess();
 
-  }, 300);
+  // 🫘 Refresh Dashboard after permissions are loaded
+  if (typeof renderDashboard === "function") {
+    renderDashboard();
+  }
+
+}, 300);
 
 
   /*
