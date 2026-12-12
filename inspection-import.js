@@ -255,10 +255,7 @@ subgrower:
     inspectionGet(row, ["Grower"])
   ),
 
-lot_number:
-  sourceSystem === "smarterm"
-    ? rawLotOrReceivingEntry
-    : "",
+lot_number: rawLotOrReceivingEntry,
 
 origin:
   inspectionClean(

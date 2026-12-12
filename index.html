@@ -41,17 +41,29 @@
   </aside>
 
   <main>
-    <header>
-      <div>
-        <h1 id="pageTitle">Dashboard</h1>
-        <p id="pageSubtitle">Quality operational resources.</p>
-        <p id="userRoleBadge"></p>
-      </div>
+    <header class="qcGlobalHeader">
 
-      <div class="headerActions">
-  <!-- Reserved for future dashboard actions -->
-</div>
-    </header>
+  <div class="qcHeaderIdentity">
+
+    <h1 id="pageTitle">Dashboard</h1>
+
+    <p id="pageSubtitle">
+      Quality operational resources.
+    </p>
+
+  </div>
+
+  <div class="qcHeaderRight">
+
+    <p id="userRoleBadge"></p>
+
+    <div class="headerActions">
+      <!-- Reserved for future dashboard actions -->
+    </div>
+
+  </div>
+
+</header>
 
     <section id="dashboard" class="view active">
       <!-- 🫘 EASTERN PROPAK INVENTORY OVERVIEW -->
@@ -324,12 +336,7 @@
 
    <section id="traceability" class="view">
 
-  <div class="pageIntro">
-    <h2>Traceability Search</h2>
-    <p>Track inventory, pallet history, and QC scores.</p>
-  </div>
-
-  <div id="traceabilityHomeGrid" class="qaHomeGrid">
+    <div id="traceabilityHomeGrid" class="qaHomeGrid">
 
     <article class="stat qaHomeCard">
       <b>🔎 Traceability Search</b>
@@ -350,7 +357,7 @@
 
   </div>
 
-  <div id="traceabilityModuleContent" style="margin-top:28px;"></div>
+  <div id="traceabilityModuleContent" style="margin-top:8px;"></div>
 
 </section>
 
@@ -690,7 +697,7 @@
     <div id="modalContent"></div>
   </dialog>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./libs/supabase.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="auth.js"></script>
