@@ -1892,3 +1892,29 @@ canvas{
   }
 
 }
+
+/* =========================================
+   🫘 QI — EXECUTIVE REPORT SELECTION
+========================================= */
+
+#qiExecutiveView .qaTable tbody tr {
+  transition:
+    opacity 0.2s ease,
+    background-color 0.2s ease;
+}
+
+#qiExecutiveView tr.qiExecutiveExcluded {
+  background-color: #f1f5f9 !important;
+}
+
+#qiExecutiveView tr.qiExecutiveExcluded td:not(:first-child) {
+  opacity: 0.40;
+}
+
+#qiExecutiveView tr.qiExecutiveExcluded td:first-child {
+  opacity: 1;
+}
+
+#qiExecutiveView .qiExecutiveInclude {
+  cursor: pointer;
+}

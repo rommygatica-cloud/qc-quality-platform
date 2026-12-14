@@ -5822,6 +5822,233 @@ const qiExecutiveP3 =
     lot => lot.executiveEligible
   );
 
+// 🫘 QI — EXECUTIVE SELECTION ENGINE
+
+const qiExecutiveExcludedItems = new Set();
+
+function getQIExecutiveSelectionKey(type, item) {
+
+  return JSON.stringify([
+    type,
+    item.key
+  ]);
+
+}
+
+function isQIExecutiveIncluded(type, item) {
+
+  const key = getQIExecutiveSelectionKey(
+    type,
+    item
+  );
+
+  return !qiExecutiveExcludedItems.has(key);
+
+}
+
+function getQIExecutiveSelectedGroups(priority) {
+
+  const groups =
+    priority === "P1"
+      ? qiExecutiveP1
+      : priority === "P2"
+        ? qiExecutiveP2
+        : priority === "P3"
+          ? qiExecutiveP3
+          : [];
+
+  const type =
+    priority === "P3"
+      ? "maturity"
+      : "condition";
+
+  return groups.filter(item =>
+    isQIExecutiveIncluded(type, item)
+  );
+
+}
+
+// 🫘 QI — EXECUTIVE SELECTION CHECKBOX
+
+function renderQIExecutiveCheckbox(type, item) {
+
+  const key = getQIExecutiveSelectionKey(
+    type,
+    item
+  );
+
+  return `
+
+    <input
+      type="checkbox"
+      class="qiExecutiveInclude"
+      data-key="${escapeHtml(key)}"
+      ${isQIExecutiveIncluded(type, item) ? "checked" : ""}
+      aria-label="Include in executive report"
+      title="Include in executive report"
+      style="
+        width:17px;
+        height:17px;
+        accent-color:#0f172a;
+        cursor:pointer;
+        vertical-align:middle;
+      "
+    >
+
+  `;
+
+}
+
+// 🫘 QI — EXECUTIVE SELECTION COUNTERS
+
+function updateQIExecutiveSelectionCounters() {
+
+  ["P1", "P2", "P3"].forEach(priority => {
+
+    const allGroups =
+      priority === "P1"
+        ? qiExecutiveP1
+        : priority === "P2"
+          ? qiExecutiveP2
+          : qiExecutiveP3;
+
+    const selectedGroups =
+      getQIExecutiveSelectedGroups(priority);
+
+    const selectedBoxes = selectedGroups.reduce(
+      (sum, item) =>
+        sum + (Number(item.boxes) || 0),
+      0
+    );
+
+    const counter = document.getElementById(
+      `qiSelectedCounter${priority}`
+    );
+
+    if (!counter) return;
+
+    const allSelected =
+      selectedGroups.length === allGroups.length;
+
+    const unit =
+      priority === "P3" ? "lots" : "groups";
+
+    counter.innerHTML = `
+
+      <div style="
+        font-size:15px;
+        font-weight:700;
+        color:${allSelected ? "#166534" : "#b45309"};
+      ">
+
+        ${qiFormatNumber(selectedBoxes)} selected boxes
+
+      </div>
+
+      <div style="
+        font-size:11px;
+        color:#64748b;
+        margin-top:4px;
+      ">
+
+        ${selectedGroups.length}/${allGroups.length}
+        ${unit} included
+
+      </div>
+
+    `;
+
+  });
+
+}
+
+// 🫘 QI — RESET EXECUTIVE SELECTION
+
+function resetQIExecutiveSelection() {
+
+  qiExecutiveExcludedItems.clear();
+
+  document
+    .querySelectorAll(
+      "#qiExecutiveView .qiExecutiveInclude"
+    )
+    .forEach(checkbox => {
+
+      checkbox.checked = true;
+
+      checkbox.closest("tr")?.classList.remove(
+        "qiExecutiveExcluded"
+      );
+
+    });
+
+  updateQIExecutiveSelectionCounters();
+
+}
+
+// 🫘 QI — EXECUTIVE SELECTION INTERACTION
+
+function bindQIExecutiveSelection() {
+
+  document
+    .querySelectorAll("#qiExecutiveView .qiExecutiveInclude")
+    .forEach(checkbox => {
+
+      const key = checkbox.dataset.key;
+      const row = checkbox.closest("tr");
+
+      function updateSelection() {
+
+        if (checkbox.checked) {
+
+          qiExecutiveExcludedItems.delete(key);
+
+        } else {
+
+          qiExecutiveExcludedItems.add(key);
+
+        }
+
+        row?.classList.toggle(
+          "qiExecutiveExcluded",
+          !checkbox.checked
+        );
+
+      }
+
+      checkbox.checked =
+        !qiExecutiveExcludedItems.has(key);
+
+      updateSelection();
+
+      checkbox.onchange = () => {
+
+  updateSelection();
+
+  updateQIExecutiveSelectionCounters();
+
+        console.log("🫘 QI — EXECUTIVE SELECTION", {
+
+          excludedItems:
+            qiExecutiveExcludedItems.size,
+
+          selectedP1:
+            getQIExecutiveSelectedGroups("P1").length,
+
+          selectedP2:
+            getQIExecutiveSelectedGroups("P2").length,
+
+          selectedP3:
+            getQIExecutiveSelectedGroups("P3").length
+
+        });
+
+      };
+
+    });
+
+}
+
 // 🫘 QI — EXECUTIVE RECOMMENDATIONS
 
 const qiExecutiveRecommendationKey =
@@ -6044,8 +6271,16 @@ function renderQIExecutiveSection(
 
             <tr>
 
-              <th>Location</th>
-              <th>Grower</th>
+              <th style="
+  width:48px;
+  text-align:center;
+  font-size:11px;
+">
+  Include
+</th>
+
+<th>Location</th>
+<th>Grower</th>
               <th>Variety</th>
               <th>PO</th>
               <th>GS1 Lot</th>
@@ -6067,6 +6302,15 @@ function renderQIExecutiveSection(
             ${groups.length ? groups.map(group => `
 
               <tr>
+
+              <td style="text-align:center;">
+
+  ${renderQIExecutiveCheckbox(
+    "condition",
+    group
+  )}
+
+</td>
 
                 <td>${escapeHtml(String(group.location || ""))}</td>
 
@@ -6356,7 +6600,7 @@ ${group.reinspectionScores.size > 0 ? `
 
               <tr>
 
-                <td colspan="13"
+                <td colspan="14"
                   style="
                     padding:22px;
                     text-align:center;
@@ -6461,6 +6705,21 @@ function renderQIExecutiveReport() {
     align-items:center;
     gap:10px;
   ">
+
+<button
+  type="button"
+  class="secondaryBtn"
+  id="qiExecutiveResetSelectionBtn"
+  title="Restore all executive report items"
+  style="
+    font-size:12px;
+    color:#64748b;
+  "
+>
+
+  ↻ Reset Selection
+
+</button>
 
     <button
       type="button"
@@ -6650,6 +6909,15 @@ ${qiBalanceExceptions.length ? `
     ">
       Net Inventory Boxes
     </div>
+
+<div
+  id="qiSelectedCounter${item.code}"
+  style="
+    margin-top:14px;
+    padding-top:12px;
+    border-top:1px solid #e2e8f0;
+  "
+></div>
 
   </article>
 
@@ -7028,10 +7296,18 @@ belowPercent:
 
                 <tr>
 
-                  <th>Grower</th>
-                  <th>Variety</th>
-                  <th>PO</th>
-                  <th>GS1 Lot</th>
+                  <th style="
+  width:48px;
+  text-align:center;
+  font-size:11px;
+">
+  Include
+</th>
+
+<th>Grower</th>
+<th>Variety</th>
+<th>PO</th>
+<th>GS1 Lot</th>
                   <th>Storage Days</th>
 <th>Net Boxes</th>
 <th>Inbound Brix</th>
@@ -7070,6 +7346,15 @@ ${hasReinspectionBrix ? `
                   return `
 
                     <tr>
+
+<td style="text-align:center;">
+
+  ${renderQIExecutiveCheckbox(
+    "maturity",
+    lot
+  )}
+
+</td>
 
                       <td>${escapeHtml(lot.grower)}</td>
 
@@ -7217,6 +7502,10 @@ displayed when available.
 
 function getQIExecutiveEmailSummary() {
 
+  const selectedP1 = getQIExecutiveSelectedGroups("P1");
+  const selectedP2 = getQIExecutiveSelectedGroups("P2");
+  const selectedP3 = getQIExecutiveSelectedGroups("P3");
+
   const sumBoxes = items =>
     items.reduce(
       (sum, item) => sum + (Number(item.boxes) || 0),
@@ -7225,22 +7514,21 @@ function getQIExecutiveEmailSummary() {
 
   return {
 
-    p1Boxes: sumBoxes(qiExecutiveP1),
+    p1Boxes: sumBoxes(selectedP1),
 
-    p2Boxes: sumBoxes(qiExecutiveP2),
+    p2Boxes: sumBoxes(selectedP2),
 
-    p3Boxes: sumBoxes(qiExecutiveP3),
+    p3Boxes: sumBoxes(selectedP3),
 
-    p1Groups: qiExecutiveP1.length,
+    p1Groups: selectedP1.length,
 
-    p2Groups: qiExecutiveP2.length,
+    p2Groups: selectedP2.length,
 
-    p3Lots: qiExecutiveP3.length
+    p3Lots: selectedP3.length
 
   };
 
 }
-
 
 // 🫘 QI — EMAIL PLAIN TEXT
 
@@ -7292,6 +7580,8 @@ function buildQIExecutiveEmailText() {
     "Note: Maturity concerns are assessed independently and may overlap with P1 and P2.",
 
     "Reported quantities reflect consolidated net inventory balances.",
+
+    "This report includes only items selected by QC for commercial communication.",
 
     "",
 
@@ -7551,11 +7841,13 @@ function buildQIConditionEmailSection(
 
 function buildQIMaturityEmailSection() {
 
-  const hasReinspectionBrix = qiExecutiveP3.some(
+  const selectedP3 = getQIExecutiveSelectedGroups("P3");
+
+  const hasReinspectionBrix = selectedP3.some(
   lot => lot.reinspectionBrix.readings.length > 0
 );
 
-  const totalBoxes = qiExecutiveP3.reduce(
+  const totalBoxes = selectedP3.reduce(
     (sum, lot) => sum + lot.boxes,
     0
   );
@@ -7581,7 +7873,7 @@ function buildQIMaturityEmailSection() {
 
   }
 
-  const data = qiExecutiveP3.map(lot => [
+  const data = selectedP3.map(lot => [
 
     lot.grower,
     lot.variety,
@@ -7622,7 +7914,7 @@ function buildQIMaturityEmailSection() {
 
       <strong>
 
-        ${qiExecutiveP3.length} lots |
+        ${selectedP3.length} lots |
         ${qiFormatNumber(totalBoxes)} net boxes
 
       </strong>
@@ -7730,23 +8022,23 @@ function buildQIExecutiveEmailHTML() {
 
       ${buildQIConditionEmailSection(
 
-        qiExecutiveP1,
+  getQIExecutiveSelectedGroups("P1"),
 
-        "P1 — Critical Condition",
+  "P1 — Critical Condition",
 
-        "#b91c1c"
+  "#b91c1c"
 
-      )}
+)}
 
       ${buildQIConditionEmailSection(
 
-        qiExecutiveP2,
+  getQIExecutiveSelectedGroups("P2"),
 
-        "P2 — Priority Rotation",
+  "P2 — Priority Rotation",
 
-        "#b45309"
+  "#b45309"
 
-      )}
+)}
 
       ${buildQIMaturityEmailSection()}
 
@@ -7764,6 +8056,9 @@ function buildQIExecutiveEmailHTML() {
 
         Quantities reflect consolidated net
         inventory balances.<br>
+
+        This report includes only items selected
+by QC for commercial communication.<br>
 
         Defect frequencies represent samples
         triggering the respective alerts,
@@ -7888,6 +8183,10 @@ function createQIExecutiveEmail() {
 
 function exportQIExecutiveExcel() {
 
+  const selectedP1 = getQIExecutiveSelectedGroups("P1");
+const selectedP2 = getQIExecutiveSelectedGroups("P2");
+const selectedP3 = getQIExecutiveSelectedGroups("P3");
+
   if (typeof XLSX === "undefined") {
 
     alert(
@@ -7969,29 +8268,29 @@ function exportQIExecutiveExcel() {
 
     {
       "Metric": "P1 - Critical Condition",
-      "Value": sumBoxes(qiExecutiveP1)
+      "Value": sumBoxes(selectedP1)
     },
 
     {
       "Metric": "P2 - Priority Rotation",
-      "Value": sumBoxes(qiExecutiveP2)
+      "Value": sumBoxes(selectedP2)
     },
 
     {
       "Metric": "Total Condition Priority Boxes",
       "Value":
-        sumBoxes(qiExecutiveP1) +
-        sumBoxes(qiExecutiveP2)
+        sumBoxes(	selectedP1) +
+        sumBoxes(selectedP2)
     },
 
     {
       "Metric": "P3 - Maturity Concerns",
-      "Value": sumBoxes(qiExecutiveP3)
+      "Value": sumBoxes(selectedP3)
     },
 
     {
       "Metric": "Maturity Priority Lots",
-      "Value": qiExecutiveP3.length
+      "Value": selectedP3.length
     },
 
     {
@@ -8029,6 +8328,26 @@ function exportQIExecutiveExcel() {
       "Value":
         qiExecutiveConfig.GP.maturityBrix
     },
+
+{
+  "Metric": "P1 Groups Included",
+  "Value": `${selectedP1.length}/${qiExecutiveP1.length}`
+},
+
+{
+  "Metric": "P2 Groups Included",
+  "Value": `${selectedP2.length}/${qiExecutiveP2.length}`
+},
+
+{
+  "Metric": "P3 Lots Included",
+  "Value": `${selectedP3.length}/${qiExecutiveP3.length}`
+},
+
+{
+  "Metric": "Report Selection",
+  "Value": "Report reflects items manually selected by QC."
+},
 
     {
       "Metric": "Important Note",
@@ -8301,6 +8620,15 @@ function exportQIExecutiveExcel() {
 renderQIExecutiveReport();
 renderQIExecutiveMaturity();
 bindQIExecutiveRecommendations();
+bindQIExecutiveSelection();
+updateQIExecutiveSelectionCounters();
+
+document.getElementById(
+  "qiExecutiveResetSelectionBtn"
+)?.addEventListener(
+  "click",
+  resetQIExecutiveSelection
+);
 
 document.getElementById("qiExecutiveExportBtn")
   ?.addEventListener(
