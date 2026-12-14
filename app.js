@@ -4197,8 +4197,14 @@ if (
   ? existingRecord.commodity
   : record.commodity,
         origin: (existingRecord.manifest_name || existingRecord.last_manifest_import)
-  ? existingRecord.origin
-  : record.origin,
+  ? (
+      String(existingRecord.origin || "").trim() ||
+      record.origin
+    )
+  : (
+      String(record.origin || "").trim() ||
+      existingRecord.origin
+    ),
         jk_source_file: record.jk_source_file,
       })
       .eq("id", existingRecord.id);
