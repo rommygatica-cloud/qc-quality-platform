@@ -4201,24 +4201,6 @@ qiLotProfiles.forEach(profile => {
 
 });
 
-console.log(
-  "🫘 QI — TEST LOT PROFILE",
-  [...qiLotProfiles.values()]
-    .filter(p => p.lot === "210888-01")
-    .map(p => ({
-      po: p.po,
-      lot: p.lot,
-      pallets: p.pallets.size,
-      boxes: p.totalBoxes,
-      inboundSamples: p.inboundSamples.size,
-      reinspectionSamples: p.reinspectionSamples.size,
-      lastReinspection: p.lastReinspectionDate,
-      evidenceSource: p.currentEvidenceSource,
-      inboundProfile: p.inboundProfile,
-      latestReinspection: p.latestReinspectionProfile
-    }))
-);
-
 console.log("🫘 QI — LOT INTELLIGENCE SUMMARY", {
 
   totalLots: qiLotProfiles.size,
@@ -5310,27 +5292,6 @@ function compareQIExecutivePriority(a, b) {
   );
 
 }
-
-console.log("🫘 QI — BETAS TEST",
-  rows
-    .filter(r => String(r.gs1lot).trim() === "212145-01")
-    .map(r => ({
-      pallet: r.pallet,
-      po: r.lot,
-      inbound: r.qcScore,
-      reinspection: r.reinspectionScore,
-      condition: r.qiCurrentCondition,
-      days: r.qiStorageDays,
-      risk: r.qiRiskSeverity,
-      inboundSamples: r.qiInboundSamples?.length || 0,
-      reinspectionSamples: r.qiReinspectionSamples?.length || 0,
-      referenceSamples: r.qiReferenceSamples?.length || 0,
-      lotInbound: r.qiLotInboundProfile?.totalSamples || 0,
-      lotReinspection: r.qiLotReinspectionProfile?.totalSamples || 0,
-      priority: r.qiExecutivePriority,
-      reasons: (r.qiExecutiveReasons || []).join(", ")
-    }))
-);
 
 const qiExecutivePriorityRows = rows
   .filter(row =>
