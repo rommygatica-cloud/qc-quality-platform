@@ -1560,14 +1560,105 @@ window.groupInspectionDryRunBySheet =
     throw existingError;
   }
 
-  if (existingInspection) {
+ if (existingInspection) {
+
+  // Preserve the current duplicate protection
+  // for unsupported inspection types or users.
+
+  if (
+    inspectionType !== "Inbound" ||
+    !hasPermission("inspections.revise")
+  ) {
+
     return {
       status: "skipped",
       reason: "already_exists",
       inspectionId: existingInspection.id,
       sourceSheetId
     };
+
   }
+
+
+  // Compare incoming information with existing QC.
+
+  const { data: preview, error: previewError } =
+    await supabaseClient.rpc(
+      "preview_qc_inspection_revision",
+      {
+        p_inspection_id: existingInspection.id,
+        p_records: group.records
+      }
+    );
+
+
+  if (previewError || !preview) {
+
+    return {
+      status: "manual_review",
+      reason: previewError?.message ||
+        "Revision preview unavailable",
+      inspectionId: existingInspection.id,
+      sourceSheetId
+    };
+
+  }
+
+
+  const sampleChanges = preview.sample_changes || [];
+  const defectChanges = preview.defect_changes || [];
+
+  const dateChanged =
+    preview.old_inspection_date !==
+    preview.new_inspection_date;
+
+
+  if (
+    !dateChanged &&
+    !sampleChanges.length &&
+    !defectChanges.length
+  ) {
+
+    return {
+      status: "skipped",
+      reason: "unchanged",
+      inspectionId: existingInspection.id,
+      sourceSheetId
+    };
+
+  }
+
+
+  // Added or removed defects require manual review.
+
+  if (
+    defectChanges.some(change =>
+      change.change_type !== "Modified"
+    )
+  ) {
+
+    return {
+      status: "manual_review",
+      reason: "Defect composition changed",
+      inspectionId: existingInspection.id,
+      sourceSheetId,
+      preview
+    };
+
+  }
+
+
+  // Revision detected — approval still required.
+
+  return {
+    status: "revision_available",
+    inspectionId: existingInspection.id,
+    sourceSheetId,
+    records: group.records,
+    preview
+  };
+
+}
 
   // 2) Preparar cabecera
   const inspectionRow = {

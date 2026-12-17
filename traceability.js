@@ -3879,6 +3879,7 @@ console.log("🫘 QI — UNIFIED EVIDENCE & HISTORY", {
 
 });
 
+
 // 🫘 QI — LOT INSPECTION INTELLIGENCE
 
 const qiLotProfiles = new Map();
@@ -3892,6 +3893,20 @@ function getQILotKey(row) {
     qiClean(row.grower),
     qiClean(row.variety)
   ]);
+
+}
+
+function qiFormatDisplayDate(value) {
+
+  const date = String(value || "").slice(0, 10);
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return "";
+  }
+
+  const [year, month, day] = date.split("-");
+
+  return `${month}/${day}/${year}`;
 
 }
 
@@ -4028,8 +4043,13 @@ qiValidatedQCRows.forEach(sample => {
         sampleLot === `${profile.po}-${profile.lot}`;
 
       const matchesPO =
-        !samplePO ||
-        samplePO === profile.po;
+  !samplePO ||
+  samplePO === profile.po ||
+  samplePO === `${profile.po}-${profile.lot}` ||
+  (
+    type === "Reinspection" &&
+    samplePO === profile.lot
+  );
 
       const matchesTransport =
         !sampleTransport ||
@@ -4070,13 +4090,18 @@ qiValidatedQCRows.forEach(sample => {
 
   if (type === "Inbound") {
 
-    // Inbound requires verified shipment identity.
+  // Inbound requires verified shipment identity.
 
-    if (
-      !samplePO ||
-      !sampleTransport ||
-      sampleDate !== receivingDate
-    ) return;
+  const daysAfterReceipt =
+    qiDaysBetween(receivingDate, sampleDate);
+
+  if (
+    !samplePO ||
+    !sampleTransport ||
+    !Number.isFinite(daysAfterReceipt) ||
+    daysAfterReceipt < 0 ||
+    daysAfterReceipt > 1
+  ) return;
 
     profile.inboundSamples.set(sample.id, sample);
 
@@ -4175,6 +4200,24 @@ qiLotProfiles.forEach(profile => {
   });
 
 });
+
+console.log(
+  "🫘 QI — TEST LOT PROFILE",
+  [...qiLotProfiles.values()]
+    .filter(p => p.lot === "210888-01")
+    .map(p => ({
+      po: p.po,
+      lot: p.lot,
+      pallets: p.pallets.size,
+      boxes: p.totalBoxes,
+      inboundSamples: p.inboundSamples.size,
+      reinspectionSamples: p.reinspectionSamples.size,
+      lastReinspection: p.lastReinspectionDate,
+      evidenceSource: p.currentEvidenceSource,
+      inboundProfile: p.inboundProfile,
+      latestReinspection: p.latestReinspectionProfile
+    }))
+);
 
 console.log("🫘 QI — LOT INTELLIGENCE SUMMARY", {
 
@@ -4887,6 +4930,70 @@ const qiExecutiveConfig = {
 
 };
 
+// 🫘 QI — PRODUCT REINSPECTION EVIDENCE
+
+function qiNormalizeProductPack(pack, size) {
+
+  const normalizedPack = qiClean(pack);
+  const normalizedSize = qiClean(size);
+
+  const suffix = `-${normalizedSize}`;
+
+  return normalizedSize &&
+    normalizedPack.endsWith(suffix)
+      ? normalizedPack.slice(0, -suffix.length)
+      : normalizedPack;
+
+}
+
+function getQIProductLatestReinspectionSamples(
+  profile,
+  size,
+  pack
+) {
+
+  if (!profile) return [];
+
+  const productSize = qiClean(size);
+  const productPack = qiNormalizeProductPack(pack, size);
+
+  if (!productSize) return [];
+
+  const matches = resolveQISamples(
+    [...profile.reinspectionSamples.values()]
+  ).filter(sample => {
+
+    const sampleSize = qiClean(sample.size);
+
+    const samplePack = qiNormalizeProductPack(
+      sample.pack_style,
+      sample.size
+    );
+
+    return (
+      sampleSize === productSize &&
+      (
+        !samplePack ||
+        !productPack ||
+        samplePack === productPack
+      )
+    );
+
+  });
+
+  const latestDate = matches
+    .map(getQISampleDate)
+    .filter(Boolean)
+    .sort()
+    .pop();
+
+  return matches.filter(sample =>
+    latestDate &&
+    getQISampleDate(sample) === latestDate
+  );
+
+}
+
 // 🫘 QI — EXECUTIVE PRIORITY ENGINE
 
 rows.forEach(row => {
@@ -4917,6 +5024,36 @@ rows.forEach(row => {
       storageDays >= config.rotationDays
     )
   );
+
+// P1 — Condition 4 on latest lot reinspection (reference)
+
+const productReinspectionSamples =
+  getQIProductLatestReinspectionSamples(
+    qiLotProfiles.get(getQILotKey(row)),
+    row.size,
+    row.package
+  );
+
+if (
+  current !== 4 &&
+  productReinspectionSamples.some(sample =>
+    qiGetCondition(sample.qc_grade) === 4
+  )
+) {
+
+  row.qiExecutivePriority = "P1";
+
+  row.qiExecutiveReasons.push(
+    "Condition 4 on Reinspection (Lot Reference)"
+  );
+
+  if (extendedStorage) {
+    row.qiExecutiveReasons.push("Extended Storage");
+  }
+
+  return;
+
+}
 
   // P1 — Critical Condition
 
@@ -4996,22 +5133,56 @@ rows.forEach(row => {
 
   }
 
-// P2 — Representative commercial defects
+// P2 — Representative commercial defects by product
 
-const distribution =
-  row.qiLotCommercialDistribution;
+const presentationProfile =
+  qiLotProfiles.get(getQILotKey(row));
 
-const representativeRisk =
-  distribution &&
-  (
-    distribution.latestTotalSamples > 0
-      ? distribution.recurringReinspection
-      : distribution.recurringInbound
+const presentationInboundSamples = resolveQISamples(
+  [...(presentationProfile?.inboundSamples?.values() || [])]
+).filter(sample => {
+
+  const sampleSize = qiClean(sample.size);
+  const productSize = qiClean(row.size);
+
+  const samplePack = qiNormalizeProductPack(
+    sample.pack_style,
+    sample.size
+  );
+
+  const productPack = qiNormalizeProductPack(
+    row.package,
+    row.size
+  );
+
+  return (
+    productSize &&
+    sampleSize === productSize &&
+    (
+      !samplePack ||
+      !productPack ||
+      samplePack === productPack
+    )
+  );
+
+});
+
+const presentationRisk =
+  getQILotCommercialFrequency(
+    productReinspectionSamples.length
+      ? productReinspectionSamples
+      : presentationInboundSamples
+  );
+
+const presentationFair =
+  current === 3 ||
+  productReinspectionSamples.some(sample =>
+    qiGetCondition(sample.qc_grade) === 3
   );
 
 if (
-  current === 3 &&
-  representativeRisk
+  presentationFair &&
+  presentationRisk.affectedPallets >= 2
 ) {
 
   row.qiExecutivePriority = "P2";
@@ -5042,31 +5213,48 @@ if (
 
 // 🫘 QI — EXECUTIVE CONCERNS ENGINE
 
-function getQIExecutiveConcerns(samples = []) {
+function getQIExecutiveConcerns(
+  samples = [],
+  includeObserved = false
+) {
 
   const resolved = resolveQISamples(samples);
-
   const totalSamples = resolved.length;
 
   if (!totalSamples) return [];
 
-  const alerts = resolved.flatMap(sample => {
+  let alerts = resolved.flatMap(sample => {
 
     const risk =
       qiUnifiedRiskBySample.get(sample.id);
 
     return (risk?.alerts || []).filter(alert =>
-
       alert.riskType !== "Combined" &&
       alert.severity !== "None"
-
     );
 
   });
 
-  const concerns = rankQIGroupedRiskConcerns(
+  const usingObservedDefects =
+    includeObserved && !alerts.length;
+
+  if (usingObservedDefects) {
+
+    alerts = resolved.flatMap(sample =>
+      getQIObservedCommercialDefects(sample)
+    );
+
+  }
+
+  let concerns = rankQIGroupedRiskConcerns(
     getQIGroupedRiskConcerns(alerts)
   );
+
+  if (usingObservedDefects) {
+
+    concerns = concerns.slice(0, 3);
+
+  }
 
   return concerns.map(concern => {
 
@@ -5077,13 +5265,13 @@ function getQIExecutiveConcerns(samples = []) {
 
     let defectText;
 
-    if (concern.name === "Decay") {
-
-      defectText = `Decay ${range} U`;
-
-    } else if (concern.unit === "%") {
+    if (concern.unit === "%") {
 
       defectText = `${concern.name} ${range}%`;
+
+    } else if (concern.name === "Decay") {
+
+      defectText = `Decay ${range} U`;
 
     } else {
 
@@ -5122,6 +5310,27 @@ function compareQIExecutivePriority(a, b) {
   );
 
 }
+
+console.log("🫘 QI — BETAS TEST",
+  rows
+    .filter(r => String(r.gs1lot).trim() === "212145-01")
+    .map(r => ({
+      pallet: r.pallet,
+      po: r.lot,
+      inbound: r.qcScore,
+      reinspection: r.reinspectionScore,
+      condition: r.qiCurrentCondition,
+      days: r.qiStorageDays,
+      risk: r.qiRiskSeverity,
+      inboundSamples: r.qiInboundSamples?.length || 0,
+      reinspectionSamples: r.qiReinspectionSamples?.length || 0,
+      referenceSamples: r.qiReferenceSamples?.length || 0,
+      lotInbound: r.qiLotInboundProfile?.totalSamples || 0,
+      lotReinspection: r.qiLotReinspectionProfile?.totalSamples || 0,
+      priority: r.qiExecutivePriority,
+      reasons: (r.qiExecutiveReasons || []).join(", ")
+    }))
+);
 
 const qiExecutivePriorityRows = rows
   .filter(row =>
@@ -5624,6 +5833,17 @@ console.table(
 
 // 🫘 QI — EXECUTIVE REPORT GROUPING
 
+function getQIExecutiveDisplayReasons(group) {
+
+  return [...group.reasons].filter(reason =>
+    ![
+      "Recurring Commercial Defects",
+      "Commercial Defects"
+    ].includes(reason)
+  );
+
+}
+
 function buildQIExecutiveGroups(priority) {
 
   const groups = new Map();
@@ -5782,21 +6002,205 @@ if (
 
     group.reinspectionConcerns =
       getQIExecutiveConcerns(latestReinspection);
+// 🫘 QI — LATEST LOT REINSPECTION REFERENCE
 
+const lotReinspectionSamples =
+  getQIProductLatestReinspectionSamples(
+    group.lotProfile,
+    group.size,
+    group.package
+  );
+
+const lotReinspectionDate = lotReinspectionSamples
+  .map(getQISampleDate)
+  .filter(Boolean)
+  .sort()
+  .pop() || null;
+
+const directReinspectionIds = new Set(
+  latestReinspection.map(sample => sample.id)
+);
+
+const hasAdditionalLotEvidence =
+  lotReinspectionSamples.some(sample =>
+    !directReinspectionIds.has(sample.id)
+  );
+
+const lotReferenceSamples =
+  hasAdditionalLotEvidence
+    ? lotReinspectionSamples
+    : [];
+
+group.lotReferenceReinspectionDate =
+  lotReferenceSamples.length
+    ? lotReinspectionDate
+    : null;
+
+group.lotReferenceReinspectionScores = new Set(
+  lotReferenceSamples
+    .map(sample => qiClean(sample.qc_grade))
+    .filter(score => /^[A-D][1-4]$/.test(score))
+);
+
+group.lotReferenceReinspectionConcerns =
+  getQIExecutiveConcerns(lotReferenceSamples);
     group.referenceConcerns = [];
+group.executiveConcernStatus = "";
 
-    if (
-      !inbound.length &&
-      !reinspection.length &&
-      group.lotProfile
-    ) {
+const productInboundSamples = resolveQISamples(
+  [...(group.lotProfile?.inboundSamples?.values() || [])]
+).filter(sample => {
 
-      group.referenceConcerns =
-        getQIExecutiveConcerns([
-          ...group.lotProfile.inboundSamples.values()
-        ]);
+  const sameSize =
+    qiClean(sample.size) === qiClean(group.size);
 
-    }
+  const samplePack = qiNormalizeProductPack(
+    sample.pack_style,
+    sample.size
+  );
+
+  const groupPack = qiNormalizeProductPack(
+    group.package,
+    group.size
+  );
+
+  return (
+    qiClean(group.size) &&
+    sameSize &&
+    (
+      !samplePack ||
+      !groupPack ||
+      samplePack === groupPack
+    )
+  );
+
+});
+
+// 🫘 QI — INBOUND CRITICAL LOT REFERENCE
+
+const directInboundIds = new Set(
+  inbound.map(sample => sample.id)
+);
+
+const criticalInboundReferences = productInboundSamples.filter(
+  sample => {
+
+    const score = qiClean(sample.qc_grade);
+
+    const samplePack = qiNormalizeProductPack(
+      sample.pack_style,
+      sample.size
+    );
+
+    const groupPack = qiNormalizeProductPack(
+      group.package,
+      group.size
+    );
+
+    return (
+      /^[A-D]4$/.test(score) &&
+      !directInboundIds.has(sample.id) &&
+      samplePack &&
+      groupPack &&
+      samplePack === groupPack
+    );
+
+  }
+);
+
+group.lotReferenceInboundDate = criticalInboundReferences
+  .map(getQISampleDate)
+  .filter(Boolean)
+  .sort()
+  .pop() || null;
+
+group.lotReferenceInboundScores = new Set(
+  productInboundSamples
+    .filter(sample =>
+      group.lotReferenceInboundDate &&
+      getQISampleDate(sample) === group.lotReferenceInboundDate
+    )
+    .map(sample => qiClean(sample.qc_grade))
+    .filter(score => /^[A-D][1-4]$/.test(score))
+);
+
+if (
+  !inbound.length &&
+  !reinspection.length &&
+  !lotReinspectionSamples.length
+) {
+
+  group.referenceConcerns =
+    getQIExecutiveConcerns(productInboundSamples)
+      .map(concern => `Inbound: ${concern}`);
+
+}
+
+const hasReportedConcerns = [
+  ...group.inboundConcerns,
+  ...group.reinspectionConcerns,
+  ...group.lotReferenceReinspectionConcerns,
+  ...group.referenceConcerns
+].length > 0;
+
+if (!hasReportedConcerns) {
+
+  if (lotReferenceSamples.length) {
+
+    group.lotReferenceReinspectionConcerns =
+      getQIExecutiveConcerns(
+        lotReferenceSamples,
+        true
+      );
+
+  } else if (latestReinspection.length) {
+
+    group.reinspectionConcerns =
+      getQIExecutiveConcerns(
+        latestReinspection,
+        true
+      );
+
+  } else if (inbound.length) {
+
+    group.inboundConcerns =
+      getQIExecutiveConcerns(
+        inbound,
+        true
+      );
+
+  } else if (productInboundSamples.length) {
+
+    group.referenceConcerns =
+      getQIExecutiveConcerns(
+        productInboundSamples,
+        true
+      ).map(concern => `Inbound: ${concern}`);
+
+  }
+
+}
+
+const finalConcerns = [
+  ...group.inboundConcerns,
+  ...group.reinspectionConcerns,
+  ...group.lotReferenceReinspectionConcerns,
+  ...group.referenceConcerns
+];
+
+if (!finalConcerns.length) {
+
+  const hasEvidence =
+    inbound.length ||
+    reinspection.length ||
+    lotReinspectionSamples.length ||
+    productInboundSamples.length;
+
+  group.executiveConcernStatus = hasEvidence
+    ? "No reportable commercial defects in available QC"
+    : "No detailed QC evidence available";
+
+}
 
     return group;
 
@@ -6408,6 +6812,74 @@ function renderQIExecutiveSection(
 
   }).join("")}
 
+${group.lotReferenceReinspectionScores.size ? `
+
+  <div style="
+    margin-top:8px;
+    font-size:11px;
+    line-height:1.6;
+    color:#475569;
+  ">
+
+    Lot Reinspection:
+
+    <strong style="color:${
+      [...group.lotReferenceReinspectionScores]
+        .some(score => qiGetCondition(score) === 4)
+          ? "#b91c1c"
+          : "#2563eb"
+    };">
+
+      ${escapeHtml(
+        [...group.lotReferenceReinspectionScores].join(", ")
+      )}
+
+    </strong>
+
+    <div style="font-size:10px; color:#64748b;">
+      ${escapeHtml(
+  qiFormatDisplayDate(group.lotReferenceReinspectionDate)
+)}
+      · Lot Reference
+    </div>
+
+  </div>
+
+` : ""}
+
+${group.lotReferenceInboundScores?.size > 0 ? `
+
+  <div style="
+    margin-top:8px;
+    font-size:11px;
+    line-height:1.6;
+    color:#475569;
+  ">
+
+    Lot Inbound:
+
+    ${[...group.lotReferenceInboundScores].sort()
+      .map(score => `
+        <strong style="color:${
+          qiGetCondition(score) === 4
+            ? "#b91c1c"
+            : "#475569"
+        };">
+          ${escapeHtml(score)}
+        </strong>
+      `).join(", ")}
+
+    <div style="font-size:10px; color:#64748b;">
+      ${escapeHtml(
+  qiFormatDisplayDate(group.lotReferenceInboundDate)
+)}
+      · Lot Reference
+    </div>
+
+  </div>
+
+` : ""}
+
 ${group.reinspectionScores.size > 0 ? `
 
   <div style="
@@ -6546,6 +7018,27 @@ ${group.reinspectionScores.size > 0 ? `
 
                   ` : ""}
 
+${group.lotReferenceReinspectionConcerns.length ? `
+
+  <div style="color:#1e40af; margin-bottom:6px;">
+
+    <strong>Reinspection — Lot Reference:</strong>
+
+    ${group.lotReferenceReinspectionConcerns.map(concern => `
+
+      <div style="
+        padding:3px 0 3px 10px;
+        line-height:1.5;
+      ">
+        • ${escapeHtml(concern)}
+      </div>
+
+    `).join("")}
+
+  </div>
+
+` : ""}
+
                   ${group.referenceConcerns.length ? `
 
                     <div style="color:#64748b;">
@@ -6576,7 +7069,10 @@ ${group.reinspectionScores.size > 0 ? `
                   ">
 
                     ${escapeHtml(
-                      [...group.reasons].join(" · ")
+                     [
+  group.executiveConcernStatus,
+  ...getQIExecutiveDisplayReasons(group)
+].filter(Boolean).join(" · ")
                     )}
 
                   </div>
@@ -7606,6 +8102,13 @@ function buildQIExecutiveEmailTable(
   color
 ) {
 
+const headerBackground = {
+  "#0f172a": "#dbeafe",
+  "#b91c1c": "#fee2e2",
+  "#b45309": "#fef3c7",
+  "#7c3aed": "#ede9fe"
+}[color] || "#f1f5f9";
+
   const cellStyle = `
     border:1px solid #d1d5db;
     padding:8px;
@@ -7630,8 +8133,8 @@ function buildQIExecutiveEmailTable(
 
             <th style="
               ${cellStyle}
-              background-color:${color};
-              color:#ffffff;
+              background-color:${headerBackground};
+color:#0f172a;
               text-align:left;
             ">
 
@@ -7722,12 +8225,20 @@ function buildQIConditionEmailSection(
           group.reinspectionConcerns.join("; ")
         : "",
 
+group.lotReferenceReinspectionConcerns.length
+  ? "Reinspection — Lot Reference: " +
+    group.lotReferenceReinspectionConcerns.join("; ")
+  : "",
+
       group.referenceConcerns.length
         ? "Lot reference: " +
           group.referenceConcerns.join("; ")
         : "",
 
-      [...group.reasons].join("; ")
+      [
+  group.executiveConcernStatus,
+  ...getQIExecutiveDisplayReasons(group)
+].filter(Boolean).join("; ")
 
     ].filter(Boolean).join("\n");
 
@@ -7740,10 +8251,22 @@ function buildQIConditionEmailSection(
           [...group.inboundScores].join(", ")
         : "",
 
-      group.reinspectionScores.size
-        ? "Reinspection: " +
-          [...group.reinspectionScores].join(", ")
-        : ""
+     group.reinspectionScores.size
+  ? "Reinspection: " +
+    [...group.reinspectionScores].join(", ")
+  : "",
+
+group.lotReferenceInboundScores?.size
+  ? "Lot Inbound Reference (" +
+    qiFormatDisplayDate(group.lotReferenceInboundDate) + "): " +
+    [...group.lotReferenceInboundScores].sort().join(", ")
+  : "",
+
+group.lotReferenceReinspectionScores.size
+  ? "Lot Reinspection (" +
+    qiFormatDisplayDate(group.lotReferenceReinspectionDate) + "): " +
+    [...group.lotReferenceReinspectionScores].join(", ")
+  : ""
 
     ].filter(Boolean).join("\n");
 
@@ -8406,7 +8929,21 @@ const selectedP3 = getQIExecutiveSelectedGroups("P3");
         [...group.inboundScores].join(", "),
 
       "Reinspection Score":
-        [...group.reinspectionScores].join(", "),
+  [...group.reinspectionScores].join(", "),
+
+"Lot Inbound Score":
+  [...(group.lotReferenceInboundScores || [])]
+    .sort()
+    .join(", "),
+
+"Lot Inbound Date":
+  qiFormatDisplayDate(group.lotReferenceInboundDate),
+
+"Lot Reinspection Score":
+  [...group.lotReferenceReinspectionScores].join(", "),
+
+"Lot Reinspection Date":
+  qiFormatDisplayDate(group.lotReferenceReinspectionDate),
 
       "Condition History":
         [...group.conditionHistory].join("; "),
@@ -8425,11 +8962,17 @@ const selectedP3 = getQIExecutiveSelectedGroups("P3");
       "Reinspection Concerns":
         group.reinspectionConcerns.join("; "),
 
-      "Lot Reference Concerns":
-        group.referenceConcerns.join("; "),
+      "Lot Reinspection Concerns":
+  group.lotReferenceReinspectionConcerns.join("; "),
+
+"Lot Reference Concerns":
+  group.referenceConcerns.join("; "),
+
+"QC Evidence Status":
+  group.executiveConcernStatus || "",
 
       "Priority Reason":
-        [...group.reasons].join("; "),
+  getQIExecutiveDisplayReasons(group).join("; "),
 
       "QC Recommendation":
         getQIExecutiveRecommendation(
@@ -8456,6 +8999,10 @@ const selectedP3 = getQIExecutiveSelectedGroups("P3");
     "Current QC Score",
     "Inbound Score",
     "Reinspection Score",
+"Lot Inbound Score",
+"Lot Inbound Date",
+"Lot Reinspection Score",
+"Lot Reinspection Date",
     "Condition History",
     "Pallets",
     "Gross Boxes",
@@ -8463,7 +9010,9 @@ const selectedP3 = getQIExecutiveSelectedGroups("P3");
     "Net Boxes",
     "Inbound Concerns",
     "Reinspection Concerns",
-    "Lot Reference Concerns",
+    "Lot Reinspection Concerns",
+"Lot Reference Concerns",
+"QC Evidence Status",
     "Priority Reason",
     "QC Recommendation"
 

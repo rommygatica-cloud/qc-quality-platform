@@ -3106,6 +3106,502 @@ async function saveManifestToDatabase(data) {
 
   let containerRow = null;
 
+// 🫘 MANIFEST — PO REASSIGNMENT DETECTOR
+
+const { data: activeContainerMatches, error: conflictCheckError } =
+  await supabaseClient
+    .from("arrival_containers")
+    .select("id, container, po, status, active, data_type, manifest_name")
+    .eq("container", data.container)
+    .eq("active", true);
+
+if (conflictCheckError) {
+  console.error("Manifest conflict check failed:", conflictCheckError);
+  alert("Unable to validate existing container records.");
+  return false;
+}
+
+const manifestPOConflicts = (activeContainerMatches || [])
+  .filter(existing =>
+    String(existing.po || "").trim().split("-")[0] !==
+    String(data.po || "").trim().split("-")[0]
+  );
+
+// 🫘 MANIFEST — BLOCK POSSIBLE PO REASSIGNMENT
+
+if (manifestPOConflicts.length > 0) {
+// 🫘 MANIFEST — INCOMING SHIPMENT SUMMARY
+
+const incomingManifestSummary = {
+
+  container: data.container,
+
+  po: data.po,
+
+  grower: data.grower,
+
+  lots: [...new Set(
+    data.records
+      .map(r => String(r.lot || "").trim())
+      .filter(Boolean)
+  )],
+
+  pallets: new Set(
+    data.records
+      .map(r => String(r.pallet_number || "").trim())
+      .filter(Boolean)
+  ).size,
+
+  boxes: data.records.reduce(
+    (sum, r) => sum + (Number(r.boxes) || 0),
+    0
+  )
+
+};
+
+console.log(
+  "🫘 MANIFEST — INCOMING SHIPMENT:",
+  incomingManifestSummary
+);
+
+// 🫘 MANIFEST — EXISTING SHIPMENT SUMMARY
+
+const { data: existingManifestLines, error: manifestLookupError } =
+  await supabaseClient
+    .from("arrival_manifest_lines")
+    .select("container_id, pallet_number, lot, boxes, grower")
+    .in(
+      "container_id",
+      manifestPOConflicts.map(r => r.id)
+    );
+
+if (manifestLookupError) {
+  console.error("Existing manifest lookup failed:", manifestLookupError);
+  alert("Unable to compare existing manifest.");
+  return false;
+}
+
+const existingManifestSummaries = manifestPOConflicts.map(arrival => {
+
+  const lines = (existingManifestLines || [])
+    .filter(r => r.container_id === arrival.id);
+
+  return {
+
+    arrivalId: arrival.id,
+
+    container: arrival.container,
+
+    po: arrival.po,
+
+    manifestName: arrival.manifest_name,
+
+    growers: [...new Set(
+      lines.map(r => r.grower).filter(Boolean)
+    )],
+
+    lots: [...new Set(
+      lines.map(r => r.lot).filter(Boolean)
+    )],
+
+    pallets: new Set(
+      lines.map(r => r.pallet_number).filter(Boolean)
+    ).size,
+
+    boxes: lines.reduce(
+      (sum, r) => sum + (Number(r.boxes) || 0),
+      0
+    )
+
+  };
+
+});
+
+console.log(
+  "🫘 MANIFEST — EXISTING SHIPMENTS:",
+  existingManifestSummaries
+);
+
+// 🫘 MANIFEST — PALLET IDENTITY COMPARISON
+
+const incomingPallets = new Set(
+  data.records
+    .map(r => String(r.pallet_number || "").trim())
+    .filter(Boolean)
+);
+
+const manifestComparisons = existingManifestSummaries.map(summary => {
+
+  const existingPallets = new Set(
+    (existingManifestLines || [])
+      .filter(r => r.container_id === summary.arrivalId)
+      .map(r => String(r.pallet_number || "").trim())
+      .filter(Boolean)
+  );
+
+  const matchingPallets = [...incomingPallets]
+    .filter(p => existingPallets.has(p));
+
+  const newPallets = [...incomingPallets]
+    .filter(p => !existingPallets.has(p));
+
+  const missingPallets = [...existingPallets]
+    .filter(p => !incomingPallets.has(p));
+
+  return {
+    ...summary,
+
+    matchingPallets: matchingPallets.length,
+
+    newPallets: newPallets.length,
+
+    missingPallets: missingPallets.length,
+
+    exactPalletMatch:
+      existingPallets.size > 0 &&
+      newPallets.length === 0 &&
+      missingPallets.length === 0
+  };
+
+});
+
+console.table(manifestComparisons);
+
+// 🫘 MANIFEST — CONFLICT REVIEW TABLE
+
+const conflictReviewRows = manifestComparisons.map(existing => [
+
+  { field: "Container", current: existing.container,
+    incoming: incomingManifestSummary.container },
+
+  { field: "PO", current: existing.po,
+    incoming: incomingManifestSummary.po },
+
+  { field: "Grower", current: existing.growers.join(", ") || "Unknown",
+    incoming: incomingManifestSummary.grower },
+
+  { field: "GS1 Lot", current: existing.lots.join(", ") || "Unknown",
+    incoming: incomingManifestSummary.lots.join(", ") },
+
+  { field: "Pallets", current: existing.pallets,
+    incoming: incomingManifestSummary.pallets },
+
+  { field: "Total Boxes", current: existing.boxes,
+    incoming: incomingManifestSummary.boxes },
+
+  { field: "Matching Pallets", current: existing.matchingPallets,
+    incoming: incomingManifestSummary.pallets },
+
+  { field: "Manifest", current: existing.manifestName || "Not uploaded",
+    incoming: fileName }
+
+]);
+
+console.log(
+  "🫘 MANIFEST — CONFLICT REVIEW:",
+  conflictReviewRows
+);
+
+// 🫘 MANIFEST — PO REASSIGNMENT MODAL
+
+document.getElementById("modalContent").innerHTML = `
+
+  <h2>⚠️ PO Reassignment Detected</h2>
+
+  <p style="color:#64748b; margin-bottom:20px;">
+    The incoming manifest contains a different PO for an
+    existing container. Please review the shipment information
+    before proceeding.
+  </p>
+
+  ${conflictReviewRows.map(rows => `
+
+    <div class="qaTableWrap" style="margin-bottom:20px;">
+
+      <table class="qaTable" style="width:100%;">
+
+        <thead>
+          <tr>
+            <th>Information</th>
+            <th>Existing Arrival</th>
+            <th>Incoming Manifest</th>
+          </tr>
+        </thead>
+
+        <tbody>
+
+          ${rows.map(row => `
+            <tr style="${row.field === "PO"
+              ? "background:#fef3c7;font-weight:600;"
+              : ""}">
+
+              <td>${escapeHtml(String(row.field))}</td>
+
+              <td>${escapeHtml(String(row.current ?? "—"))}</td>
+
+              <td>${escapeHtml(String(row.incoming ?? "—"))}</td>
+
+            </tr>
+          `).join("")}
+
+        </tbody>
+
+      </table>
+
+    </div>
+
+  `).join("")}
+
+  <div style="
+    background:#eff6ff;
+    padding:14px;
+    border-radius:8px;
+    color:#1e40af;
+    font-size:13px;">
+
+    No changes have been applied.
+    Review the information before authorizing a PO correction.
+
+  </div>
+
+<div style="
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  gap:10px;
+  margin-top:24px;">
+
+  <button
+    type="button"
+    class="secondaryBtn"
+    id="manifestCancelImportBtn">
+    Cancel Import
+  </button>
+
+  <button
+    type="button"
+    class="secondaryBtn"
+    id="manifestCorrectPOBtn">
+    ✏️ Correct Entered PO
+  </button>
+
+  ${hasPermission("arrivals.reassign_po") &&
+    manifestPOConflicts.length === 1 ? `
+
+    <button
+      type="button"
+      class="primaryBtn"
+      id="manifestConfirmPOBtn">
+      Confirm PO Change & Import
+    </button>
+
+  ` : ""}
+
+</div>
+
+`;
+
+document.getElementById("modal").showModal();
+
+// 🫘 MANIFEST — CANCEL IMPORT ACTION
+
+document.getElementById("manifestCancelImportBtn")
+  ?.addEventListener("click", () => {
+
+    document.getElementById("modal").close();
+
+    console.log(
+      "🫘 MANIFEST — IMPORT CANCELLED:",
+      data.container
+    );
+
+  });
+
+  // 🫘 MANIFEST — CORRECT ENTERED PO
+
+document.getElementById("manifestCorrectPOBtn")
+  ?.addEventListener("click", async () => {
+
+    const correctedPO = prompt(
+      "Enter the correct PO number:",
+      String(data.po || "")
+    );
+
+    if (correctedPO === null) return;
+
+    const normalizedPO = correctedPO.trim();
+
+    if (!/^[0-9]+$/.test(normalizedPO)) {
+
+      alert("Please enter a valid PO number.");
+
+      return;
+    }
+
+    // 🫘 MANIFEST — PREPARE CORRECTED DATA
+
+if (normalizedPO === String(data.po || "").trim()) {
+  alert("The PO number has not changed.");
+  return;
+}
+
+const correctedData = {
+  ...data,
+  po: normalizedPO
+};
+
+console.log("🫘 MANIFEST — CORRECTED PO:", {
+  container: correctedData.container,
+  previousPO: data.po,
+  correctedPO: correctedData.po
+});
+
+// 🫘 MANIFEST — CONFIRM PO REASSIGNMENT
+
+document.getElementById("manifestConfirmPOBtn")
+  ?.addEventListener("click", () => {
+
+    if (!hasPermission("arrivals.reassign_po")) {
+      alert("You do not have permission to reassign PO numbers.");
+      return;
+    }
+
+    if (manifestPOConflicts.length !== 1) {
+      alert("Unable to identify a unique arrival for reassignment.");
+      return;
+    }
+
+    const existingArrival = manifestPOConflicts[0];
+
+    // 🫘 MANIFEST — VALIDATE INCOMING PALLETS
+
+const palletNumbers = data.records.map(record =>
+  String(record.pallet_number || "").trim()
+);
+
+if (!palletNumbers.length || palletNumbers.some(p => !p)) {
+
+  alert(
+    "The incoming manifest contains missing pallet numbers."
+  );
+
+  return;
+}
+
+if (new Set(palletNumbers).size !== palletNumbers.length) {
+
+  alert(
+    "The incoming manifest contains repeated pallet numbers. " +
+    "Please review the manifest before confirming the PO change."
+  );
+
+  return;
+}
+
+const invalidBoxes = data.records.some(record =>
+  record.boxes == null ||
+  String(record.boxes).trim() === "" ||
+  !Number.isSafeInteger(Number(record.boxes)) ||
+  Number(record.boxes) <= 0
+);
+
+if (invalidBoxes) {
+
+  alert(
+    "The incoming manifest contains invalid box quantities."
+  );
+
+  return;
+}
+
+    // 🫘 MANIFEST — REASSIGNMENT PAYLOAD
+
+const reassignmentData = {
+
+  arrivalId: existingArrival.id,
+
+  container: data.container,
+
+  previousPO: existingArrival.po,
+
+  newPO: data.po,
+
+  manifestName: fileName,
+
+  manifestHeader: {
+    grower: data.grower,
+    vessel: data.vessel,
+    eta: data.eta
+  },
+
+  manifestRecords: data.records.map(record => ({
+    ...record
+  }))
+
+};
+
+    console.log(
+      "🫘 MANIFEST — PO REASSIGNMENT PREVIEW:",
+      reassignmentData
+    );
+
+  });
+
+// 🫘 MANIFEST — REVALIDATE CORRECTED PO
+
+// 🫘 MANIFEST — PROTECTED CORRECTED IMPORT
+
+const reviewModal = document.getElementById("modal");
+
+const actionButtons = reviewModal.querySelectorAll(
+  "#manifestCorrectPOBtn, #manifestConfirmPOBtn, #manifestCancelImportBtn"
+);
+
+actionButtons.forEach(button => {
+  button.disabled = true;
+});
+
+try {
+
+  reviewModal.close();
+
+  const saved = await saveManifestToDatabase(correctedData);
+
+  if (!saved) return;
+
+  await loadInboundArrivals();
+
+  alert("Manifest saved successfully with corrected PO.");
+
+} catch (error) {
+
+  console.error("Corrected manifest import failed:", error);
+
+  alert("Unable to complete the corrected manifest import.");
+
+} finally {
+
+  actionButtons.forEach(button => {
+    button.disabled = false;
+  });
+
+}
+
+  });
+
+  const currentPOs = manifestPOConflicts
+    .map(r => r.po)
+    .join(" / ");
+
+  console.warn("🫘 MANIFEST — PO REASSIGNMENT:", {
+    container: data.container,
+    currentPOs,
+    newPO: data.po
+  });
+
+  return false;
+}
+
 const { data: existingContainer, error: findContainerError } =
   await supabaseClient
     .from("arrival_containers")
@@ -3873,16 +4369,30 @@ let samplesInserted = 0;
 
 const failedInspections = [];
 
+const revisionCandidates = [];
+const revisionManualReview = [];
 for (const group of groups) {
   try {
     const result = await window.saveSingleInspectionGroup(group);
 
     if (result.status === "inserted") {
-      inserted++;
-      samplesInserted += result.samplesInserted || 0;
-    } else if (result.status === "skipped") {
-      skipped++;
-    }
+
+  inserted++;
+  samplesInserted += result.samplesInserted || 0;
+
+} else if (result.status === "skipped") {
+
+  skipped++;
+
+} else if (result.status === "revision_available") {
+
+  revisionCandidates.push(result);
+
+} else if (result.status === "manual_review") {
+
+  revisionManualReview.push(result);
+
+}
 
     console.log(
       `🫘 Inspection ${group.sourceSheetId}: ${result.status}`
@@ -3904,23 +4414,512 @@ console.log("📊 DECOFRUT IMPORT SUMMARY:", {
   skipped,
   failed,
   samplesInserted,
+
+  revisionsAvailable:
+    revisionCandidates.length,
+
+  manualReviewRequired:
+    revisionManualReview.length,
+
   failedInspections
 });
 
 alert(
   `DECOFRUT IMPORT COMPLETE\n\n` +
+
   `New inspections: ${inserted}\n` +
-  `Already existing: ${skipped}\n` +
-  `Failed: ${failed}\n` +
+
+  `Already existing / skipped: ${skipped}\n` +
+
+  `Revisions available: ${revisionCandidates.length}\n` +
+
+  `Manual review required: ${revisionManualReview.length}\n` +
+
+  `Failed imports: ${failed}\n` +
+
   `New samples saved: ${samplesInserted}\n\n` +
-  (failed
-    ? `Failed IdSheets: ${failedInspections.join(", ")}\nCheck Console for details.`
-    : `Import completed without reported errors.`)
+
+  (
+    failed
+      ? `Failed IdSheets: ${failedInspections.join(", ")}\n`
+      : ""
+  ) +
+
+  (
+    revisionCandidates.length ||
+    revisionManualReview.length
+      ? "Existing inspections have not been modified. Review required."
+      : "No pending revision candidates detected."
+  )
 );
+
+if (
+  revisionCandidates.length ||
+  revisionManualReview.length
+) {
+
+  openQCInspectionRevisionReview(
+    revisionCandidates,
+    revisionManualReview
+  );
+
+}
 
 return;
 
 };
+
+// 🫘 QC — INSPECTION REVISION REVIEW
+
+function openQCInspectionRevisionReview(
+  candidates = [],
+  manualReview = []
+) {
+
+  const dialog = document.createElement("dialog");
+
+  dialog.style.cssText = `
+    width:min(1000px, 94vw);
+    max-height:85vh;
+    border:1px solid #e2e8f0;
+    border-radius:14px;
+    padding:24px;
+    background:white;
+    color:#0f172a;
+    overflow:auto;
+    box-shadow:0 20px 50px #0003;
+  `;
+
+  let updated = 0;
+  let applying = false;
+
+  function createElement(tag, text, css = "") {
+
+    const element = document.createElement(tag);
+
+    if (text !== undefined) {
+      element.textContent = text;
+    }
+
+    if (css) {
+      element.style.cssText = css;
+    }
+
+    return element;
+
+  }
+
+
+  // Header
+
+  dialog.appendChild(
+    createElement(
+      "h2",
+      "QC Inspection Revision Review",
+      "margin:0 0 12px;font-size:21px;"
+    )
+  );
+
+  const summary = createElement(
+    "p",
+    "",
+    "color:#64748b;margin-bottom:20px;"
+  );
+
+  function updateSummary() {
+
+    summary.textContent =
+      `${candidates.length - updated} pending revisions · ` +
+      `${updated} approved · ` +
+      `${manualReview.length} manual review`;
+
+  }
+
+  updateSummary();
+  dialog.appendChild(summary);
+
+
+  // Helper: comparison table
+
+  function buildComparisonTable(headers, rows) {
+
+    const wrapper = createElement(
+      "div",
+      undefined,
+      "overflow-x:auto;margin:12px 0;"
+    );
+
+    const table = createElement("table");
+
+    table.className = "qaTable";
+
+    const thead = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+
+    headers.forEach(header => {
+
+      headerRow.appendChild(
+        createElement("th", header)
+      );
+
+    });
+
+    thead.appendChild(headerRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+
+    rows.forEach(values => {
+
+      const tr = document.createElement("tr");
+
+      values.forEach(value => {
+
+        tr.appendChild(
+          createElement(
+            "td",
+            String(value ?? "—")
+          )
+        );
+
+      });
+
+      tbody.appendChild(tr);
+
+    });
+
+    table.appendChild(tbody);
+    wrapper.appendChild(table);
+
+    return wrapper;
+
+  }
+
+
+  // Pending revisions
+
+  candidates.forEach(item => {
+
+    const preview = item.preview;
+
+    const inspection =
+      item.records?.[0]?.inspection || {};
+
+    const card = createElement(
+      "details",
+      undefined,
+      `
+        border:1px solid #e2e8f0;
+        border-radius:10px;
+        padding:16px;
+        margin-bottom:12px;
+      `
+    );
+
+    const heading = createElement(
+      "summary",
+      `Sheet ${item.sourceSheetId} · ` +
+      `${inspection.grower || "—"} · ` +
+      `${inspection.container || "—"} · ` +
+      `${preview.sample_changes.length} sample changes · ` +
+      `${preview.defect_changes.length} defect changes`,
+      "cursor:pointer;font-weight:600;color:#0f172a;"
+    );
+
+    card.appendChild(heading);
+
+    card.appendChild(
+      createElement(
+        "p",
+        `Inspection date: ${preview.old_inspection_date || "—"} ` +
+        `→ ${preview.new_inspection_date || "—"}`,
+        "color:#475569;margin:15px 0;"
+      )
+    );
+
+
+    // Sample differences
+
+    if (preview.sample_changes.length) {
+
+      card.appendChild(
+        createElement("h4", "Sample Changes")
+      );
+
+      card.appendChild(
+        buildComparisonTable(
+          [
+            "Sample",
+            "Pallet",
+            "Previous Score",
+            "New Score",
+            "Previous Quality / Condition",
+            "New Quality / Condition"
+          ],
+
+          preview.sample_changes.map(change => [
+            change.sample_number,
+            change.pallet,
+            change.old_score,
+            change.new_score,
+            `${change.old_quality}/${change.old_condition}`,
+            `${change.new_quality}/${change.new_condition}`
+          ])
+        )
+      );
+
+    }
+
+
+    // Defect differences
+
+    if (preview.defect_changes.length) {
+
+      card.appendChild(
+        createElement("h4", "Defect / Measurement Changes")
+      );
+
+      card.appendChild(
+        buildComparisonTable(
+          [
+            "Pallet",
+            "Defect",
+            "Previous",
+            "Updated"
+          ],
+
+          preview.defect_changes.map(change => [
+            change.pallet,
+            change.defect,
+            change.old_value,
+            change.new_value
+          ])
+        )
+      );
+
+    }
+
+
+    // Approval reason
+
+    card.appendChild(
+      createElement(
+        "label",
+        "Revision reason",
+        "display:block;font-weight:600;margin:15px 0 6px;"
+      )
+    );
+
+    const reasonInput = document.createElement("input");
+
+    reasonInput.type = "text";
+    reasonInput.value =
+      `Decofrut updated export — Sheet ${item.sourceSheetId}`;
+
+    reasonInput.style.cssText = `
+      width:100%;
+      padding:10px;
+      border:1px solid #cbd5e1;
+      border-radius:8px;
+      box-sizing:border-box;
+    `;
+
+    card.appendChild(reasonInput);
+
+    const status = createElement(
+      "p",
+      "",
+      "font-size:12px;color:#64748b;"
+    );
+
+    card.appendChild(status);
+
+    const approveButton = createElement(
+      "button",
+      "Approve Revision",
+      `
+        padding:10px 18px;
+        border:none;
+        border-radius:8px;
+        background:#15803d;
+        color:white;
+        cursor:pointer;
+        font-weight:600;
+      `
+    );
+
+    approveButton.type = "button";
+
+
+    // Apply only after individual approval
+
+    approveButton.onclick = async () => {
+
+      if (applying) return;
+
+      if (!reasonInput.value.trim()) {
+
+        status.textContent =
+          "Please enter a revision reason.";
+
+        return;
+
+      }
+
+      applying = true;
+      approveButton.disabled = true;
+
+      status.textContent = "Applying revision...";
+
+      try {
+
+        const { data, error } =
+          await supabaseClient.rpc(
+            "apply_qc_inspection_revision",
+            {
+              p_inspection_id: item.inspectionId,
+
+              p_records: item.records,
+
+              p_expected_snapshot:
+                preview.original_snapshot,
+
+              p_reason: reasonInput.value.trim()
+            }
+          );
+
+        if (error) throw error;
+
+        if (
+          !["updated", "unchanged"].includes(data?.status)
+        ) {
+          throw new Error("Unexpected revision result.");
+        }
+
+        updated++;
+        updateSummary();
+
+        approveButton.textContent =
+          data.status === "updated"
+            ? "✓ Revision Approved"
+            : "No Changes Required";
+
+        approveButton.style.background = "#64748b";
+
+        reasonInput.disabled = true;
+
+        status.style.color = "#15803d";
+
+        status.textContent =
+          `Samples updated: ${data.updated_samples || 0} · ` +
+          `Defects updated: ${data.updated_defects || 0}`;
+
+        heading.style.color = "#15803d";
+
+      } catch (error) {
+
+        status.style.color = "#dc2626";
+
+        status.textContent =
+          error.message || "Revision failed.";
+
+        approveButton.disabled = false;
+
+      } finally {
+
+        applying = false;
+
+      }
+
+    };
+
+    card.appendChild(approveButton);
+    dialog.appendChild(card);
+
+  });
+
+
+  // Manual review section
+
+  if (manualReview.length) {
+
+    dialog.appendChild(
+      createElement(
+        "h3",
+        "Manual Review Required",
+        "color:#b45309;margin-top:24px;"
+      )
+    );
+
+    manualReview.forEach(item => {
+
+      dialog.appendChild(
+        createElement(
+          "p",
+          `Sheet ${item.sourceSheetId}: ${item.reason}`,
+          `
+            padding:12px;
+            background:#fffbeb;
+            border-radius:8px;
+            color:#92400e;
+            font-size:13px;
+          `
+        )
+      );
+
+    });
+
+  }
+
+
+  // Close review
+
+  const closeButton = createElement(
+    "button",
+    "Close Review",
+    "margin-top:18px;"
+  );
+
+  closeButton.type = "button";
+  closeButton.className = "secondaryBtn";
+
+  function closeReview() {
+
+    if (applying) return;
+
+    if (
+      updated < candidates.length &&
+      !window.confirm(
+        "Close review? Pending revisions will not be applied."
+      )
+    ) return;
+
+    dialog.close();
+
+  }
+
+  closeButton.onclick = closeReview;
+
+  dialog.addEventListener("cancel", event => {
+
+    event.preventDefault();
+    closeReview();
+
+  });
+
+  dialog.addEventListener("close", () => {
+
+    dialog.remove();
+
+  });
+
+  dialog.appendChild(closeButton);
+
+  document.body.appendChild(dialog);
+
+  dialog.showModal();
+
+}
 
 function backToInboundHome() {
   const home = $("inboundHomeGrid");
@@ -4098,14 +5097,135 @@ const sameContainer = (a, b) =>
   String(a || "").trim().toUpperCase() ===
   String(b || "").trim().toUpperCase();
 
-const findArrivalMatches = record =>
-  (existingArrivals || []).filter(existing =>
+// 🫘 ARRIVAL CHANGE MANAGEMENT — HISTORICAL PO ALIASES
+
+const arrivalPOAliases = new Map();
+
+const activeArrivalsWithPOConflict = (existingArrivals || [])
+  .filter(existing =>
+    existing.active === true &&
+    existing.data_type === "live" &&
+    !["Report Sent", "Cancelled / Diverted"].includes(existing.status) &&
+    uniqueRecords.some(record =>
+      sameContainer(existing.container, record.container) &&
+      makePoContainerKey(existing.po, existing.container) !==
+      makePoContainerKey(record.po, record.container)
+    )
+  );
+
+for (const arrival of activeArrivalsWithPOConflict) {
+
+  const { data: aliases, error: aliasError } =
+    await supabaseClient.rpc("get_arrival_po_aliases", {
+      p_arrival_id: arrival.id
+    });
+
+  if (aliasError) {
+
+    console.error(
+      "🫘 Unable to retrieve historical PO aliases:",
+      arrival.container,
+      aliasError
+    );
+
+    continue;
+  }
+
+  arrivalPOAliases.set(
+    arrival.id,
+    new Set(
+      (aliases || []).map(po => String(po).trim())
+    )
+  );
+
+}
+
+console.log(
+  "🫘 ARRIVAL — HISTORICAL PO ALIASES:",
+  arrivalPOAliases
+);
+
+// 🫘 ARRIVAL — CURRENT AND HISTORICAL PO MATCHING
+
+const findArrivalMatches = record => {
+
+  const exactMatches = (existingArrivals || []).filter(existing =>
     sameContainer(existing.container, record.container) &&
     makePoContainerKey(existing.po, existing.container) ===
       makePoContainerKey(record.po, record.container)
   );
 
+  const historicalMatches = (existingArrivals || []).filter(existing =>
+    sameContainer(existing.container, record.container) &&
+    existing.active === true &&
+    existing.data_type === "live" &&
+    !["Report Sent", "Cancelled / Diverted"].includes(existing.status) &&
+    arrivalPOAliases.get(existing.id)?.has(
+      String(record.po || "").trim()
+    )
+  );
+
+  return [...new Map(
+    [...exactMatches, ...historicalMatches]
+      .map(arrival => [arrival.id, arrival])
+  ).values()];
+
+};
+
+// 🫘 ARRIVAL — UNRESOLVED PO CONFLICTS
+
+const findPossiblePOReassignments = record =>
+  (existingArrivals || []).filter(existing =>
+
+    sameContainer(existing.container, record.container) &&
+
+    existing.active === true &&
+
+    existing.data_type === "live" &&
+
+    !["Report Sent", "Cancelled / Diverted"].includes(existing.status) &&
+
+    !isPendingPo(existing.po) &&
+
+    !isPendingPo(record.po) &&
+
+    makePoContainerKey(existing.po, existing.container) !==
+      makePoContainerKey(record.po, record.container) &&
+
+    !arrivalPOAliases.get(existing.id)?.has(
+      String(record.po || "").trim()
+    )
+
+  );
+
+// 🫘 ARRIVAL CHANGE MANAGEMENT — CONFLICT REGISTRY
+
+const poReassignmentConflicts = [];
+
 const newArrivals = uniqueRecords.filter(record => {
+
+  // 🫘 PO REASSIGNMENT — DUPLICATE PROTECTION
+
+  const poConflicts = findPossiblePOReassignments(record);
+
+  if (poConflicts.length > 0) {
+        poReassignmentConflicts.push({
+      container: record.container,
+      currentPOs: poConflicts.map(r => r.po),
+      newPO: record.po,
+      existingArrivals: poConflicts,
+      incomingRecord: record
+    });
+
+    console.warn("🫘 POSSIBLE PO REASSIGNMENT:", {
+      container: record.container,
+      currentPOs: poConflicts.map(r => r.po),
+      newPO: record.po
+    });
+
+    return false;
+  }
+
   const matches = findArrivalMatches(record);
   if (matches.some(existing =>
   existing.status === "Report Sent" ||
@@ -4146,6 +5266,25 @@ const updateArrivals = uniqueRecords.filter(record => {
 
 });
 
+// 🫘 PO REASSIGNMENT — CONFLICT NOTIFICATION
+
+if (poReassignmentConflicts.length > 0) {
+
+  const conflictSummary = poReassignmentConflicts
+    .map(conflict =>
+      `${conflict.container}: PO ${conflict.currentPOs.join(" / ")} → PO ${conflict.newPO}`
+    )
+    .join("\n");
+
+  alert(
+    `⚠️ Possible PO Reassignments Detected\n\n` +
+    `${conflictSummary}\n\n` +
+    `These arrivals were skipped to prevent duplicate records.\n` +
+    `Manual review is required.`
+  );
+
+}
+
 // INSERT nuevos arrivals
 if (newArrivals.length) {
   const { error: insertError } =
@@ -4177,12 +5316,32 @@ if (
   continue;
 }
 
+// 🫘 Detect historical PO match
+
+const isHistoricalPOMatch =
+  makePoContainerKey(existingRecord.po, existingRecord.container) !==
+  makePoContainerKey(record.po, record.container);
+
+if (isHistoricalPOMatch) {
+
+  console.log("🫘 HISTORICAL PO MATCH — LOGISTICS UPDATE", {
+    container: existingRecord.container,
+    incomingPO: record.po,
+    officialPO: existingRecord.po,
+    arrivalId: existingRecord.id
+  });
+
+}
+
   const { error: updateError } =
     await supabaseClient
       .from("arrival_containers")
       .update({
-        vessel: record.vessel,
-        container: record.container,
+        ...(isHistoricalPOMatch ? {} : {
+  container: record.container
+}),
+
+vessel: record.vessel,
         eta:
   record.eta &&
   record.eta.trim().toUpperCase() !== "TBD"
@@ -4193,18 +5352,25 @@ if (
         source_status: record.source_status,
         treatment: record.treatment,
 
-        commodity: (existingRecord.manifest_name || existingRecord.last_manifest_import)
-  ? existingRecord.commodity
-  : record.commodity,
-        origin: (existingRecord.manifest_name || existingRecord.last_manifest_import)
-  ? (
-      String(existingRecord.origin || "").trim() ||
-      record.origin
-    )
-  : (
-      String(record.origin || "").trim() ||
-      existingRecord.origin
-    ),
+        ...(isHistoricalPOMatch ? {} : {
+
+  commodity:
+    (existingRecord.manifest_name || existingRecord.last_manifest_import)
+      ? existingRecord.commodity
+      : record.commodity,
+
+  origin:
+    (existingRecord.manifest_name || existingRecord.last_manifest_import)
+      ? (
+          String(existingRecord.origin || "").trim() ||
+          record.origin
+        )
+      : (
+          String(record.origin || "").trim() ||
+          existingRecord.origin
+        )
+
+}),
         jk_source_file: record.jk_source_file,
       })
       .eq("id", existingRecord.id);

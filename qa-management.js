@@ -2015,10 +2015,13 @@ ${canValidateInspections ? `
           <th>Pallet</th>
           <th>Ageing</th>
           <th>QC Score</th>
-          <th>Last Inspection</th>
-          <th>🔬 Reinspections</th>
-          <th>Reinspection Status</th>
-          <th>Boxes</th>
+${hasPermission("qc_reports.view") ? `
+  <th>🔗 QC Reports</th>
+` : ""}
+<th>Last Inspection</th>
+<th>🔬 Reinspections</th>
+<th>Reinspection Status</th>
+<th>Boxes</th>
         </tr>
       </thead>
 
@@ -2080,6 +2083,19 @@ ${canValidateInspections ? `
     ${escapeHtml(group.qcSummary)}
   </span>
 </td>
+<!-- 🫘 QC REPORT HISTORY -->
+${hasPermission("qc_reports.view") ? `
+  <td onclick="event.stopPropagation()" style="text-align:center;">
+    <button
+      type="button"
+      class="secondaryBtn qaQCReportBtn"
+      data-group-index="${index}"
+      onclick="window.openQAReportHistory(${index})"
+      style="padding:6px 10px; font-size:12px; white-space:nowrap;">
+      🔗 Reports
+    </button>
+  </td>
+` : ""}
 <!-- 🫘 REINSPECTION COUNT -->
 <td>
   ${
@@ -2122,7 +2138,7 @@ ${canValidateInspections ? `
       <td>${group.boxes.toLocaleString()}</td>
     </tr>
     <tr class="qaInventoryDetailRow" hidden>
-  <td colspan="13" style="padding:16px; background:#f8fafc;">
+  <td colspan="${hasPermission("qc_reports.view") ? 14 : 13}" style="padding:16px; background:#f8fafc;">
 
     <div style="font-weight:600; margin-bottom:12px;">
       📦 Pallet Details — ${group.pallets.size} pallets
@@ -6841,3 +6857,446 @@ window.openQAQualityHistory = async function () {
   );
 
 };
+
+// 🫘 QA MANAGEMENT — QC REPORT HISTORY
+
+window.openQAReportHistory = function (groupIndex) {
+
+  if (!hasPermission("qc_reports.view")) {
+    alert("You do not have permission to view QC reports.");
+    return;
+  }
+
+  const group = window.qaGroupedInventory?.[groupIndex];
+
+  if (!group) {
+    console.error("🫘 QC REPORT — Lot not found.");
+    return;
+  }
+
+  // 🫘 QC REPORT — VALIDATE LOT IDENTITY
+
+const requiredLotFields = [
+  group.po,
+  group.lot,
+  group.commodity,
+  group.grower,
+  group.variety
+];
+
+if (requiredLotFields.some(value =>
+  !String(value ?? "").trim()
+)) {
+  alert(
+    "Incomplete lot identification. QC reports cannot be associated with this lot yet."
+  );
+  return;
+}
+
+// 🫘 QC REPORT — RESOLVE LOT SEASON
+
+const receivingDates = [...new Set(
+  group.rows.map(r =>
+    String(r.receivingdate || "").slice(0, 10)
+  )
+)];
+
+const seasons = [...new Set(
+  receivingDates.map(getQAReportSeason)
+)];
+
+if (seasons.length !== 1 || !seasons[0]) {
+  alert("Unable to determine a unique season for this lot.");
+  return;
+}
+
+// 🫘 QC REPORT — HISTORICAL LOT IDENTITY
+
+const reportLotIdentity = {
+  season: seasons[0],
+  po_number: String(group.po).trim().toUpperCase(),
+  gs1_lot: String(group.lot).trim().toUpperCase(),
+  commodity: String(group.commodity).trim().toUpperCase(),
+  grower: String(group.grower).trim().toUpperCase(),
+  variety: String(group.variety).trim().toUpperCase()
+};
+
+console.log("🫘 QC REPORT — LOT IDENTITY:", reportLotIdentity);
+
+  document.getElementById("modalContent").innerHTML = `
+  <h2 style="margin-bottom:6px;">
+    🔗 QC Report History
+  </h2>
+
+  <p style="margin-top:0;color:#64748b;">
+    Inspection reports associated with this lot.
+  </p>
+
+  <div class="arrivalDetailSummary" style="margin:18px 0;">
+    <span><b>PO:</b> ${escapeHtml(group.po)}</span>
+    <span><b>GS1 Lot:</b> ${escapeHtml(group.lot)}</span>
+    <span><b>Commodity:</b> ${escapeHtml(group.commodity)}</span>
+    <span><b>Grower:</b> ${escapeHtml(group.grower)}</span>
+    <span><b>Variety:</b> ${escapeHtml(group.variety)}</span>
+  </div>
+
+  ${hasPermission("qc_reports.create") ? `
+    <div style="display:flex;justify-content:flex-end;margin:20px 0;">
+      <button
+        type="button"
+        class="primaryBtn"
+        id="qaAddQCReportBtn">
+        + Add QC Report
+      </button>
+    </div>
+  ` : ""}
+
+  <div class="qaTableWrap">
+    <table class="qaTable" style="min-width:100%;">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Inspection Type</th>
+          <th>Source</th>
+          <th>Report</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+
+      <tbody id="qaQCReportHistoryBody">
+        <tr>
+          <td colspan="5" style="text-align:center;color:#64748b;padding:30px;">
+            Report history not loaded yet.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p style="font-size:12px;color:#64748b;margin-top:18px;">
+    External report links may expire depending on the provider.
+  </p>
+`;
+
+// 🫘 QC REPORT HISTORY — ADD REPORT FORM
+
+document.getElementById("qaAddQCReportBtn")
+  ?.addEventListener("click", () => {
+
+    if (document.getElementById("qaQCReportForm")) return;
+
+    const form = document.createElement("div");
+
+    form.id = "qaQCReportForm";
+    form.className = "qaPanel";
+    form.style.margin = "16px 0";
+    form.style.background = "#f8fafc";
+    form.style.boxShadow = "none";
+
+    form.innerHTML = `
+      <h3>🔗 Register QC Report</h3>
+
+      <div class="qaForm">
+
+        <label>
+          Inspection Type
+          <select id="qaReportType">
+            <option value="Inbound">Inbound</option>
+            <option value="Reinspection">Reinspection</option>
+            <option value="Outbound">Outbound</option>
+            <option value="Transfer">Transfer</option>
+            <option value="Rejection">Rejection</option>
+            <option value="Outside Purchase">Outside Purchase</option>
+            <option value="Repack Inspection">Repack Inspection</option>
+          </select>
+        </label>
+
+        <label>
+          Inspection Date
+          <input type="date" id="qaReportDate">
+        </label>
+
+        <label class="full">
+          Report URL
+          <input
+            type="url"
+            id="qaReportUrl"
+            placeholder="https://..."
+          >
+        </label>
+
+        <label class="full">
+          Notes (Optional)
+          <textarea
+            id="qaReportNotes"
+            placeholder="Additional inspection information..."
+          ></textarea>
+        </label>
+
+        <div class="full" style="
+          display:flex;
+          justify-content:flex-end;
+          gap:10px;
+        ">
+          <button
+            type="button"
+            class="secondaryBtn"
+            onclick="document.getElementById('qaQCReportForm').remove()">
+            Cancel
+          </button>
+
+          <button
+            type="button"
+            class="primaryBtn"
+            id="qaSaveQCReportBtn">
+            💾 Save Report
+          </button>
+        </div>
+
+      </div>
+    `;
+
+    document.getElementById("qaQCReportHistoryBody")
+      ?.closest(".qaTableWrap")
+      ?.before(form);
+
+// 🫘 QC REPORT — SAVE HANDLER
+
+document.getElementById("qaSaveQCReportBtn")
+  ?.addEventListener("click", async () => {
+
+    const inspectionType =
+      document.getElementById("qaReportType").value;
+
+    const inspectionDate =
+      document.getElementById("qaReportDate").value;
+
+    const reportUrl =
+      document.getElementById("qaReportUrl").value.trim();
+
+    const notes =
+      document.getElementById("qaReportNotes").value.trim();
+
+    if (!inspectionDate || !reportUrl) {
+      alert("Please enter the inspection date and report URL.");
+      return;
+    }
+
+    try {
+      const url = new URL(reportUrl);
+
+      if (
+        url.protocol !== "https:" ||
+        url.username ||
+        url.password
+      ) {
+        throw new Error("Invalid URL");
+      }
+
+    } catch {
+      alert("Please enter a valid HTTPS report URL.");
+      return;
+    }
+
+    // 🫘 QC REPORT — SAVE TO SUPABASE
+
+const saveButton = document.getElementById("qaSaveQCReportBtn");
+
+if (saveButton.disabled) return;
+
+saveButton.disabled = true;
+saveButton.textContent = "Saving report...";
+
+try {
+
+  const { data, error } = await supabaseClient.rpc(
+    "register_qc_report",
+    {
+      p_inspection_type: inspectionType,
+      p_inspection_date: inspectionDate,
+      p_report_url: reportUrl,
+      p_notes: notes || null,
+
+      p_season: reportLotIdentity.season,
+      p_po_number: reportLotIdentity.po_number,
+      p_gs1_lot: reportLotIdentity.gs1_lot,
+      p_commodity: reportLotIdentity.commodity,
+      p_grower: reportLotIdentity.grower,
+      p_variety: reportLotIdentity.variety
+    }
+  );
+
+  if (error) throw error;
+
+  console.log("🫘 QC REPORT — SAVED:", data);
+
+  form.remove();
+
+await loadQAReportHistory(reportLotIdentity);
+
+} catch (error) {
+
+  console.error("QC report save failed:", error.code);
+
+  alert("Unable to save QC report. Please try again.");
+
+} finally {
+
+  saveButton.disabled = false;
+  saveButton.textContent = "💾 Save Report";
+
+}
+
+  });
+
+  });
+
+document.getElementById("modal").showModal();
+// 🫘 QC REPORT — LOAD SAVED REPORTS
+
+loadQAReportHistory(reportLotIdentity);
+
+};
+
+// 🫘 QC REPORT — OPERATIONAL SEASON
+
+function getQAReportSeason(receivingDate) {
+
+  const date = String(receivingDate || "").slice(0, 10);
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return null;
+  }
+
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+
+  if (month < 1 || month > 12) return null;
+
+  const startYear = month >= 7 ? year : year - 1;
+
+  return `${startYear}-${startYear + 1}`;
+
+}
+
+// 🫘 QC REPORT — LOAD REPORT HISTORY
+
+async function loadQAReportHistory(lotIdentity) {
+
+  const body = document.getElementById("qaQCReportHistoryBody");
+
+  if (!body) return;
+
+  body.innerHTML = `
+    <tr>
+      <td colspan="5" style="text-align:center;padding:24px;">
+        Loading QC reports...
+      </td>
+    </tr>
+  `;
+
+  try {
+
+    const { data, error } = await supabaseClient
+      .from("qc_report_lots")
+      .select(`
+        report_id,
+        qc_report_links (
+          id,
+          inspection_type,
+          inspection_date,
+          report_url,
+          source,
+          notes,
+          expires_at
+        )
+      `)
+      .match(lotIdentity);
+
+    if (error) throw error;
+
+    const reports = (data || [])
+      .map(row => row.qc_report_links)
+      .filter(Boolean)
+      .sort((a, b) =>
+        b.inspection_date.localeCompare(a.inspection_date)
+      );
+
+    if (!reports.length) {
+
+      body.innerHTML = `
+        <tr>
+          <td colspan="5" style="
+            text-align:center;
+            padding:24px;
+            color:#64748b;">
+            No QC reports registered for this lot.
+          </td>
+        </tr>
+      `;
+
+      return;
+    }
+
+    body.innerHTML = reports.map(report => {
+
+      let safeUrl = "";
+
+      try {
+        const url = new URL(report.report_url);
+
+        if (
+          url.protocol === "https:" &&
+          !url.username &&
+          !url.password
+        ) {
+          safeUrl = url.href;
+        }
+      } catch {}
+
+      return `
+        <tr>
+          <td>${escapeHtml(report.inspection_date)}</td>
+
+          <td>${escapeHtml(report.inspection_type)}</td>
+
+          <td>
+            <span class="tag">
+              ${report.source === "api" ? "API" : "Manual"}
+            </span>
+          </td>
+
+          <td>
+            ${safeUrl ? `
+              <a href="${escapeHtml(safeUrl)}"
+                 target="_blank"
+                 rel="noopener noreferrer">
+                🔗 View Report
+              </a>
+            ` : "Invalid link"}
+          </td>
+
+          <td>—</td>
+        </tr>
+      `;
+
+    }).join("");
+
+  } catch (error) {
+
+    console.error("QC report history load failed:", error.code);
+
+    body.innerHTML = `
+      <tr>
+        <td colspan="5" style="
+          text-align:center;
+          padding:24px;
+          color:#dc2626;">
+          Unable to load QC report history.
+        </td>
+      </tr>
+    `;
+
+  }
+
+}
