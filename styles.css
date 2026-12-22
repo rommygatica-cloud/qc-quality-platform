@@ -1918,3 +1918,291 @@ canvas{
 #qiExecutiveView .qiExecutiveInclude {
   cursor: pointer;
 }
+
+/* 🫘 QC LIBRARY — PHOTO GALLERY */
+
+#qcPhotoGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 22px;
+  align-items: start;
+  margin-top: 18px;
+}
+
+.qcLibraryPhotoCard {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 4px 15px rgba(15, 23, 42, 0.05);
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.qcLibraryPhotoCard:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+}
+
+.qcLibraryPhotoPreview {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 12px;
+  background: #f8fafc;
+  border: none;
+  cursor: zoom-in;
+  box-sizing: border-box;
+}
+
+.qcLibraryPhotoPreview img {
+  display: block;
+  width: 100%;
+  height: 250px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.qcPhotoZoomBadge {
+  position: absolute;
+  bottom: 20px;
+  right: 20px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.88);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.qcLibraryPhotoBody {
+  padding: 18px;
+}
+
+.qcLibraryPhotoBody h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.qcLibraryPhotoBody p {
+  margin: 8px 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* 🫘 QC LIBRARY — PHOTO VIEWER */
+
+#qcLibraryPhotoViewer {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1200px, 94vw);
+  max-width: 94vw;
+  max-height: 94vh;
+  padding: 0;
+  border: none;
+  border-radius: 18px;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 25px 80px rgba(0, 0, 0, 0.35);
+  overflow: auto;
+}
+
+#qcLibraryPhotoViewer::backdrop {
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(5px);
+}
+
+.qcPhotoViewerHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 22px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.qcPhotoViewerHeader h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.qcPhotoViewerClose {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 10px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.qcPhotoViewerClose:hover {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.qcPhotoViewerContent {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 16px;
+  background: #f8fafc;
+}
+
+.qcPhotoViewerContent img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 76vh;
+  object-fit: contain;
+}
+
+.qcPhotoViewerNotes {
+  padding: 18px 24px;
+  border-top: 1px solid #e2e8f0;
+  color: #475569;
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+/* 🫘 QC LIBRARY — SECTION NAVIGATION */
+
+.qcLibrarySections {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 18px 0 24px;
+}
+
+.qcLibrarySectionBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 80px;
+  padding: 18px;
+  background: #ffffff;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+}
+
+.qcLibrarySectionBtn span {
+  font-size: 22px;
+}
+
+.qcLibrarySectionBtn:hover {
+  border-color: #94a3b8;
+  transform: translateY(-2px);
+}
+
+/* QUALITY — GREEN */
+
+.qcLibrarySectionBtn[data-qc-section="Quality Defects"].is-active {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+/* CONDITION — ORANGE */
+
+.qcLibrarySectionBtn[data-qc-section="Condition Defects"].is-active {
+  background: #ffedd5;
+  border-color: #fdba74;
+  color: #9a3412;
+}
+
+/* PARAMETERS — BLUE */
+
+.qcLibrarySectionBtn[data-qc-section="Parameters"].is-active {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1e40af;
+}
+
+/* GALLERY — PURPLE */
+
+.qcLibrarySectionBtn[data-qc-section="Photo Gallery"].is-active {
+  background: #ede9fe;
+  border-color: #c4b5fd;
+  color: #6d28d9;
+}
+
+#qcSectionTitle {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .qcLibrarySections {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* 🫘 QC LIBRARY — PHOTO ZOOM CONTROLS */
+
+.qcPhotoViewerControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.qcPhotoViewerControls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 38px;
+  padding: 0 12px;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.qcPhotoViewerControls button:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.qcPhotoViewerControls .qcPhotoZoomReset {
+  min-width: 70px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.qcPhotoViewerControls button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.qcPhotoViewerControls .qcPhotoViewerClose {
+  margin-left: 12px;
+}
+
+.qcPhotoViewerControls .qcPhotoViewerClose:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}

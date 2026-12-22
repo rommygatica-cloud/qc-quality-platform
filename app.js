@@ -1833,7 +1833,170 @@ function backToQCLibrary() {
   if ($("qcPhotoGrid")) $("qcPhotoGrid").innerHTML = "";
 }
 
+function openQCLibraryPhotoViewer(photo) {
+
+  const previous = document.getElementById("qcLibraryPhotoViewer");
+
+  if (previous) previous.remove();
+
+  const viewer = document.createElement("dialog");
+
+  viewer.id = "qcLibraryPhotoViewer";
+  viewer.className = "qcLibraryPhotoViewer";
+
+  viewer.innerHTML = `
+    <div class="qcPhotoViewerHeader">
+
+      <h2>${escapeHtml(photo.defect_name)}</h2>
+
+      <div class="qcPhotoViewerControls">
+
+        <button type="button"
+          class="qcPhotoZoomOut"
+          aria-label="Zoom out"
+          disabled>
+          −
+        </button>
+
+        <button type="button"
+          class="qcPhotoZoomReset"
+          aria-label="Reset zoom"
+          title="Fit image">
+          100%
+        </button>
+
+        <button type="button"
+          class="qcPhotoZoomIn"
+          aria-label="Zoom in">
+          +
+        </button>
+
+        <button type="button"
+          class="qcPhotoViewerClose"
+          aria-label="Close image viewer">
+          ✕
+        </button>
+
+      </div>
+
+    </div>
+
+    <div class="qcPhotoViewerContent">
+
+      <img
+        src="${escapeHtml(photo.image_url)}"
+        alt="${escapeHtml(photo.defect_name)}"
+      >
+
+    </div>
+
+    ${photo.notes ? `
+      <div class="qcPhotoViewerNotes">
+        ${escapeHtml(photo.notes)}
+      </div>
+    ` : ""}
+  `;
+
+  document.body.appendChild(viewer);
+
+  // 🫘 QC LIBRARY — IMAGE ZOOM
+
+  const content = viewer.querySelector(".qcPhotoViewerContent");
+  const image = content.querySelector("img");
+
+  const zoomIn = viewer.querySelector(".qcPhotoZoomIn");
+  const zoomOut = viewer.querySelector(".qcPhotoZoomOut");
+  const zoomReset = viewer.querySelector(".qcPhotoZoomReset");
+
+  let zoom = 100;
+  let baseWidth = 0;
+
+  function updateZoom(newZoom) {
+
+    if (!image.complete || !image.naturalWidth) return;
+
+    if (zoom === 100) {
+      baseWidth = image.getBoundingClientRect().width;
+    }
+
+    zoom = Math.max(100, Math.min(300, newZoom));
+
+    if (zoom === 100) {
+
+      image.removeAttribute("style");
+      content.removeAttribute("style");
+
+      content.scrollTop = 0;
+      content.scrollLeft = 0;
+
+    } else {
+
+      content.style.display = "block";
+      content.style.overflow = "auto";
+      content.style.maxHeight = "76vh";
+
+      image.style.display = "block";
+      image.style.margin = "0 auto";
+      image.style.maxWidth = "none";
+      image.style.maxHeight = "none";
+      image.style.height = "auto";
+
+      image.style.width =
+        `${baseWidth * zoom / 100}px`;
+
+    }
+
+    zoomReset.textContent = `${zoom}%`;
+
+    zoomOut.disabled = zoom === 100;
+    zoomIn.disabled = zoom === 300;
+
+  }
+
+  zoomIn.addEventListener("click", () => {
+    updateZoom(zoom + 25);
+  });
+
+  zoomOut.addEventListener("click", () => {
+    updateZoom(zoom - 25);
+  });
+
+  zoomReset.addEventListener("click", () => {
+    updateZoom(100);
+  });
+
+  viewer.querySelector(".qcPhotoViewerClose")
+    .addEventListener("click", () => {
+      viewer.close();
+    });
+
+  viewer.addEventListener("close", () => {
+    viewer.remove();
+  });
+
+  viewer.showModal();
+
+}
+
 async function openQCLibrarySection(section) {
+
+  // 🫘 QC LIBRARY — ACTIVE SECTION
+
+  document.querySelectorAll(".qcLibrarySectionBtn")
+    .forEach(button => {
+
+      const isActive =
+        button.dataset.qcSection === section;
+
+      button.classList.toggle("is-active", isActive);
+
+      button.setAttribute(
+        "aria-pressed",
+        String(isActive)
+      );
+
+    });
+
   $("qcSectionTitle").innerHTML = `<h3>${section}</h3>`;
 
   const { data, error } = await supabaseClient
@@ -1857,15 +2020,57 @@ async function openQCLibrarySection(section) {
     return;
   }
 
-  $("qcPhotoGrid").innerHTML = data.map(photo => `
-    <article class="card">
-      <img src="${photo.image_url}">
-      <div class="cardBody">
-        <h3>${photo.defect_name}</h3>
-        <p>${photo.notes || ""}</p>
-      </div>
-    </article>
-  `).join("");
+  $("qcPhotoGrid").innerHTML = data.map((photo, index) => `
+  
+  <article class="qcLibraryPhotoCard">
+
+    <button
+      type="button"
+      class="qcLibraryPhotoPreview"
+      data-photo-index="${index}"
+      aria-label="Enlarge ${escapeHtml(photo.defect_name)}">
+
+      <img
+        src="${escapeHtml(photo.image_url)}"
+        alt="${escapeHtml(photo.defect_name)}"
+        loading="lazy"
+      >
+
+      <span class="qcPhotoZoomBadge">
+        🔍 View image
+      </span>
+
+    </button>
+
+    <div class="qcLibraryPhotoBody">
+
+      <h3>${escapeHtml(photo.defect_name)}</h3>
+
+      ${photo.notes ? `
+        <p>${escapeHtml(photo.notes)}</p>
+      ` : ""}
+
+    </div>
+
+  </article>
+
+`).join("");
+
+$("qcPhotoGrid")
+  .querySelectorAll(".qcLibraryPhotoPreview")
+  .forEach(button => {
+
+    button.addEventListener("click", () => {
+
+      const photo = data[Number(button.dataset.photoIndex)];
+
+      if (photo) {
+        openQCLibraryPhotoViewer(photo);
+      }
+
+    });
+
+  });
 }
 
 function showSopSection(section) {

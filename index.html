@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>QC Operations Hub</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="styles.css?v=110">
+  <link rel="stylesheet" href="styles.css?v=111">
 </head>
 
 <body>
@@ -116,29 +116,48 @@
 
         <h2 id="qcCommodityTitle"></h2>
 
-        <div class="cards">
-          <article class="stat" onclick="openQCLibrarySection('Quality Defects')">
-            <b>Quality</b>
-            <span>Quality Defects</span>
-          </article>
+        
+          <div class="qcLibrarySections">
 
-          <article class="stat" onclick="openQCLibrarySection('Condition Defects')">
-            <b>Condition</b>
-            <span>Condition Defects</span>
-          </article>
+  <button type="button"
+    class="qcLibrarySectionBtn"
+    data-qc-section="Quality Defects"
+    aria-pressed="false"
+    onclick="openQCLibrarySection('Quality Defects')">
+    <span aria-hidden="true">✓</span>
+    Quality
+  </button>
 
-          <article class="stat" onclick="openQCLibrarySection('Parameters')">
-            <b>Parameters</b>
-            <span>Quality Parameters</span>
-          </article>
+  <button type="button"
+    class="qcLibrarySectionBtn"
+    data-qc-section="Condition Defects"
+    aria-pressed="false"
+    onclick="openQCLibrarySection('Condition Defects')">
+    <span aria-hidden="true">⚠</span>
+    Condition
+  </button>
 
-          <article class="stat" onclick="openQCLibrarySection('Photo Gallery')">
-            <b>Gallery</b>
-            <span>Photo Gallery</span>
-          </article>
-        </div>
+  <button type="button"
+    class="qcLibrarySectionBtn"
+    data-qc-section="Parameters"
+    aria-pressed="false"
+    onclick="openQCLibrarySection('Parameters')">
+    <span aria-hidden="true">☷</span>
+    Parameters
+  </button>
 
-        <div id="qcSectionTitle" style="margin-top:25px;"></div>
+  <button type="button"
+    class="qcLibrarySectionBtn"
+    data-qc-section="Photo Gallery"
+    aria-pressed="false"
+    onclick="openQCLibrarySection('Photo Gallery')">
+    <span aria-hidden="true">▧</span>
+    Gallery
+  </button>
+
+</div>
+
+        <div id="qcSectionTitle" hidden></div>
         <div id="qcPhotoGrid" class="grid"></div>
       </div>
     </section>
