@@ -1120,6 +1120,330 @@ Best regards,`;
   window.location.href = mailto;
 };
 
+// 🫘 ARRIVALS — TIMELINE TIMEZONE
+
+function formatArrivalTimelineEastern(timestamp) {
+
+  if (!timestamp) return "";
+
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23"
+    })
+    .formatToParts(new Date(timestamp))
+    .map(part => [part.type, part.value])
+  );
+
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+function parseArrivalTimelineEastern(value) {
+
+  if (!value) return null;
+
+  const base = Date.parse(`${value}:00Z`);
+
+  const matches = [4, 5]
+    .map(offset =>
+      new Date(base + offset * 3600000)
+    )
+    .filter(date =>
+      Number.isFinite(date.getTime()) &&
+      formatArrivalTimelineEastern(date) === value
+    );
+
+  if (matches.length !== 1) {
+
+    throw new Error(
+      "Invalid or ambiguous Eastern Time. Please review the timestamp."
+    );
+
+  }
+
+  return matches[0].toISOString();
+}
+
+function renderArrivalTimelineButton(arrivalId) {
+
+  if (!hasPermission("arrivals.correct_timeline")) {
+    return "";
+  }
+
+  return `
+    <button
+      type="button"
+      class="secondaryBtn arrivalTimelineButton"
+      title="Correct Timeline"
+      aria-label="Correct Arrival Timeline"
+      data-id="${escapeHtml(arrivalId)}"
+      onclick="openArrivalTimeline(this.dataset.id)">
+      🕒
+    </button>
+  `;
+
+}
+
+// 🫘 ARRIVALS — CORRECT TIMELINE
+
+window.openArrivalTimeline = async function (arrivalId) {
+
+  if (!hasPermission("arrivals.correct_timeline")) {
+    return;
+  }
+
+  if (document.getElementById("arrivalTimelineDialog")) {
+    return;
+  }
+
+  const originalTable = $("inboundTableBody");
+
+  const dialog = document.createElement("dialog");
+
+  dialog.id = "arrivalTimelineDialog";
+  dialog.className = "arrivalTimelineDialog";
+
+  dialog.innerHTML = `
+    <p>Loading arrival timeline...</p>
+    <button type="button" class="secondaryBtn">Close</button>
+  `;
+
+  document.body.appendChild(dialog);
+
+  dialog.querySelector("button").onclick = () => dialog.close();
+
+  dialog.addEventListener("close", () => dialog.remove());
+
+  dialog.showModal();
+
+  const { data, error } = await supabaseClient.rpc(
+    "get_arrival_timeline",
+    {
+      p_arrival_id: arrivalId
+    }
+  );
+
+  if (!dialog.isConnected) return;
+
+  if (error) {
+    dialog.close();
+    alert(error.message);
+    return;
+  }
+
+  const fields = [
+    { key: "at_door", label: "At Door" },
+    { key: "inspection_finished", label: "Inspection Finished" },
+    { key: "report_sent", label: "Report Sent" }
+  ];
+
+  const initialValues = Object.fromEntries(
+    fields.map(field => [
+      field.key,
+      formatArrivalTimelineEastern(data[field.key])
+    ])
+  );
+
+  const requiresReview =
+    data.requires_review ||
+    data.status === "Cancelled / Diverted";
+
+  dialog.innerHTML = `
+    <div class="arrivalTimelineHeader">
+      <h2>🕒 Correct Timeline</h2>
+      <button type="button"
+        class="secondaryBtn"
+        data-timeline-close>✕</button>
+    </div>
+
+    <p>
+      <strong>${escapeHtml(data.container || "-")}</strong>
+      · PO ${escapeHtml(data.po || "-")}
+      · ${escapeHtml(data.warehouse || "-")}
+      · Door ${escapeHtml(data.door || "-")}
+    </p>
+
+    <form class="arrivalTimelineForm">
+
+      <p class="arrivalTimelineTimezone">
+        All timestamps use Eastern Time (New Jersey).
+      </p>
+
+      ${fields.map(field => `
+        <label>
+          ${field.label}
+          <input
+            type="datetime-local"
+            name="${field.key}"
+            value="${initialValues[field.key]}"
+          >
+        </label>
+      `).join("")}
+
+      <label>
+        Correction Reason *
+        <textarea name="reason" rows="3" required
+          placeholder="Explain why the timestamp requires correction..."
+        ></textarea>
+      </label>
+
+      <label>
+        Evidence / Reference
+        <input type="text" name="evidence"
+          placeholder="Receiving email, QC report, etc.">
+      </label>
+
+      <p class="arrivalTimelineFeedback" role="status"></p>
+
+      <div class="arrivalTimelineActions">
+        <button type="button"
+          class="secondaryBtn"
+          data-timeline-close>
+          Cancel
+        </button>
+
+        <button type="submit"
+          class="primaryBtn"
+          ${requiresReview ? "disabled" : ""}>
+          Save Correction
+        </button>
+      </div>
+
+    </form>
+  `;
+
+  const form = dialog.querySelector("form");
+  const feedback = dialog.querySelector(".arrivalTimelineFeedback");
+  const saveButton = form.querySelector('[type="submit"]');
+  const closeButtons = dialog.querySelectorAll("[data-timeline-close]");
+
+  let saving = false;
+
+  if (requiresReview) {
+    feedback.textContent = "This timeline requires manual review.";
+  }
+
+  closeButtons.forEach(button => {
+    button.onclick = () => {
+      if (!saving) dialog.close();
+    };
+  });
+
+  dialog.addEventListener("cancel", event => {
+    if (saving) event.preventDefault();
+  });
+
+  form.addEventListener("submit", async event => {
+
+    event.preventDefault();
+
+    if (saving || requiresReview) return;
+
+    try {
+
+      const changes = {};
+
+      for (const field of fields) {
+
+        const value = form.elements[field.key].value;
+        const original = initialValues[field.key];
+
+        if (!value && original) {
+          throw new Error(
+            "Existing timestamps cannot be cleared."
+          );
+        }
+
+        changes[field.key] = value !== original
+          ? parseArrivalTimelineEastern(value)
+          : null;
+
+      }
+
+      if (!Object.values(changes).some(Boolean)) {
+        throw new Error("No timestamp changes detected.");
+      }
+
+      // Confirm closing an arrival
+
+      if (
+        changes.report_sent &&
+        data.status !== "Report Sent"
+      ) {
+        if (!confirm(
+          "This correction will mark the arrival as Report Sent and move it to History. Continue?"
+        )) return;
+      }
+
+      saving = true;
+      saveButton.disabled = true;
+      saveButton.textContent = "Saving...";
+      feedback.textContent = "";
+
+      closeButtons.forEach(button => {
+        button.disabled = true;
+      });
+
+      const { error: saveError } = await supabaseClient.rpc(
+        "correct_arrival_timeline",
+        {
+          p_arrival_id: arrivalId,
+          p_expected_timeline: data,
+          p_at_door: changes.at_door,
+          p_inspection_finished: changes.inspection_finished,
+          p_report_sent: changes.report_sent,
+          p_reason: form.elements.reason.value.trim(),
+          p_evidence_reference:
+            form.elements.evidence.value.trim() || null
+        }
+      );
+
+      if (saveError) throw saveError;
+
+      dialog.close();
+
+      alert("Timeline correction saved successfully.");
+
+      if (
+        originalTable &&
+        $("inboundTableBody") === originalTable
+      ) {
+        expandedArrivalId = null;
+
+        loadInboundArrivals({
+          reuseManifest: true
+        });
+      }
+
+    } catch (error) {
+
+      feedback.textContent =
+        error.message || "Unable to save correction.";
+
+    } finally {
+
+      saving = false;
+
+      if (dialog.isConnected) {
+        saveButton.disabled = false;
+        saveButton.textContent = "Save Correction";
+
+        closeButtons.forEach(button => {
+          button.disabled = false;
+        });
+      }
+
+    }
+
+  });
+
+};
+
 window.openArrivalNotes = async function openArrivalNotes(containerId) {
 
   const { data: arrival, error: arrivalError } = await supabaseClient
@@ -8484,12 +8808,15 @@ ${currentArrivalView === "live" ? `
       ${currentArrivalView === "historical"
   ? `
     <td>
-      <button
-        class="secondaryBtn"
-        onclick="openArrivalNotes('${r.id}')">
-        💬 Arrival Notes
-      </button>
-    </td>
+  <button
+    class="secondaryBtn"
+    onclick="openArrivalNotes('${r.id}')">
+    💬 Arrival Notes
+  </button>
+
+  ${renderArrivalTimelineButton(r.id)}
+
+</td>
   `
   : `
     <td>
@@ -8518,7 +8845,7 @@ ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_priority"
         <option value="Critical" ${r.priority === "Critical" ? "selected" : ""}>Critical</option>
         <option value="Lotted" ${r.priority === "Lotted" ? "selected" : ""}>Lotted</option>
       </select>
-      ${r.warehouse_eta ? `
+     ${r.warehouse_eta ? `
   <button
     type="button"
     class="secondaryBtn"
@@ -8528,6 +8855,10 @@ ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_priority"
     💬
   </button>
 ` : ""}
+
+${renderArrivalTimelineButton(r.id)}
+
+</td>
     </td>
   `
 }
