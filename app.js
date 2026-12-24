@@ -2021,7 +2021,7 @@ async function openQCLibrarySection(section) {
   }
 
   $("qcPhotoGrid").innerHTML = data.map((photo, index) => `
-  
+
   <article class="qcLibraryPhotoCard">
 
     <button
@@ -2246,7 +2246,7 @@ async function importQARejectionsExcel() {
 console.log("Excel rows:", rows.length);
 console.log("Records generated:", records.length);
 console.log(records.slice(0, 10));
-  
+
   const { error } = await supabaseClient
     .from("qa_rejections")
     .insert(records);
@@ -3950,7 +3950,7 @@ data.records.forEach(r => {
   if (existingForThisContainer.has(palletNumber)) {
     updateLines.push(lineData);
   } else {
-    
+
     newLines.push({
       ...lineData,
       lot_source: "famous"
@@ -4101,28 +4101,433 @@ function renderInboundPreview(records) {
   });
 }
 
+// 🫘 JKF — TREATMENT INTELLIGENCE
+
+async function loadJKFTreatmentSummary() {
+
+  const content = $("jkfTreatmentSummary");
+
+  if (!content) return;
+  if (!hasPermission("jkf.view")) return;
+
+  content.textContent = "Loading treatment statistics...";
+
+  const { data, error } = await supabaseClient
+    .from("jkf_treatment_summary")
+    .select("*")
+    .single();
+
+  if ($("jkfTreatmentSummary") !== content) return;
+
+  if (error || !data) {
+
+    console.error("🫘 JKF — TREATMENT SUMMARY ERROR", error);
+
+    content.textContent =
+      "Unable to load treatment statistics.";
+
+    return;
+  }
+
+  if (!data.period_start) {
+
+    content.textContent =
+      "No treatment history available.";
+
+    return;
+  }
+
+  const formatDate = value => {
+
+    if (!value) return "—";
+
+    const date = String(value).slice(0, 10);
+    const [year, month, day] = date.split("-");
+
+    return `${month}/${day}/${year}`;
+  };
+
+  const rate = data.ct_observed_failure_rate == null
+    ? "—"
+    : `${Number(data.ct_observed_failure_rate).toFixed(2)}%`;
+
+  const cards = [
+
+    {
+      label: "CT In Transit",
+      value: data.ctit_containers,
+      color: "#2563eb",
+      note: "CTIT-designated containers"
+    },
+
+    {
+      label: "Pre-Inspected",
+      value: data.preinspected_containers,
+      color: "#7c3aed",
+      note: "Includes CTIT / PI"
+    },
+
+    {
+      label: "CT Passed",
+      value: data.ct_passed,
+      color: "#15803d",
+      note: "Explicit approval observed"
+    },
+
+    {
+      label: "CT Failed",
+      value: data.ct_failed,
+      color: "#dc2626",
+      note: "Confirmed failure observed"
+    },
+
+    {
+      label: "CT Without Result",
+      value: data.ct_without_explicit_result,
+      color: "#b45309",
+      note: "No explicit outcome observed"
+    },
+
+    {
+      label: "Observed CT Failure Rate",
+      value: rate,
+      color: "#dc2626",
+      note: `${data.ct_confirmed_results} confirmed outcomes`
+    },
+
+    {
+      label: "Fumigation",
+      value: "Not reported",
+      color: "#64748b",
+      note: "No explicit source information"
+    }
+
+  ];
+
+  content.innerHTML = `
+
+    <section style="
+      background:#f8fafc;
+      border:1px solid #e2e8f0;
+      border-radius:14px;
+      padding:18px;
+    ">
+
+      <h3 style="margin:0 0 6px;">
+        Treatment Intelligence
+      </h3>
+
+      <p style="
+        font-size:12px;
+        color:#64748b;
+        margin:0 0 16px;
+      ">
+        Historical coverage:
+        ${formatDate(data.period_start)}
+        –
+        ${formatDate(data.period_end)}
+        · ${data.unique_containers} unique containers
+      </p>
+
+      <div class="qaKpiGrid">
+
+        ${cards.map(card => `
+
+          <article class="stat" style="
+            background:#ffffff;
+            border-left:4px solid ${card.color};
+          ">
+
+            <span>${escapeHtml(card.label)}</span>
+
+            <h2 style="
+              color:${card.color};
+              font-size:${card.value === "Not reported"
+                ? "19px"
+                : "30px"};
+            ">
+              ${escapeHtml(String(card.value))}
+            </h2>
+
+            <small style="
+              color:#64748b;
+              font-size:11px;
+            ">
+              ${escapeHtml(card.note)}
+            </small>
+
+          </article>
+
+        `).join("")}
+
+      </div>
+
+      <p style="
+        color:#64748b;
+        font-size:11px;
+        margin:14px 0 0;
+      ">
+        ${data.identity_review_containers}
+        containers excluded from treatment KPIs
+        due to shipment identity review.
+        Failure rate reflects observed CT outcomes only.
+      </p>
+
+    </section>
+
+  `;
+
+}
+
+// 🫘 JKF — LOGISTICS PIPELINE DATA LOADER
+
+async function loadJKFLogisticsPipeline() {
+
+  const content = $("jkfPipelineContent");
+
+  if (!content) return;
+
+  if (
+    !hasPermission("jkf.view") ||
+    !hasPermission("arrivals.view")
+  ) {
+    content.textContent = "Access denied.";
+    return;
+  }
+
+  content.innerHTML = `
+    <p style="color:#64748b;">
+      Loading container logistics...
+    </p>
+  `;
+
+  const { data, error } = await supabaseClient
+    .from("jkf_arrival_matching")
+    .select(`
+      container,
+      po,
+      current_arrival_po,
+      location_region,
+      port_of_unlading,
+      warehouse,
+      commodity,
+      eta_raw,
+      source_status,
+      match_status,
+      matched_arrival_id,
+      snapshot_local_at
+    `)
+    .order("source_row_number")
+    .range(0, 999);
+
+  if ($("jkfPipelineContent") !== content) return;
+
+  if (error) {
+
+    console.error("🫘 JKF — PIPELINE ERROR", error);
+
+    content.textContent =
+      "Unable to load logistics information.";
+
+    return;
+  }
+
+  const records = data || [];
+
+  if (!records.length) {
+
+    content.textContent =
+      "No container records available.";
+
+    return;
+  }
+
+  const confirmed = records.filter(
+    row => row.matched_arrival_id
+  ).length;
+
+  const pendingPO = records.filter(
+    row => !String(row.po || "").trim()
+  ).length;
+
+  const uniqueContainers = new Set(
+    records.map(row => row.container)
+  ).size;
+
+  const snapshot = String(
+    records[0]?.snapshot_local_at || ""
+  );
+
+  const snapshotLabel = snapshot
+    ? `${snapshot.slice(5, 7)}/${snapshot.slice(8, 10)}/${snapshot.slice(0, 4)} ${snapshot.slice(11, 19)}`
+    : "Unknown";
+
+  const safe = value =>
+    escapeHtml(String(value ?? "—"));
+
+  content.innerHTML = `
+
+    <div style="color:#64748b; margin:16px 0;">
+      Latest available snapshot:
+      <b>${safe(snapshotLabel)}</b>
+    </div>
+
+    ${records.length === 1000 ? `
+      <p>Showing up to 1,000 records.
+      Summary reflects loaded records only.</p>
+    ` : ""}
+
+    <div class="qaKpiGrid"
+         style="margin-bottom:20px;">
+
+      <article class="stat">
+        <span>Unique Containers</span>
+        <h2>${uniqueContainers}</h2>
+      </article>
+
+      <article class="stat">
+        <span>Container Records</span>
+        <h2>${records.length}</h2>
+      </article>
+
+      <article class="stat">
+        <span>Confirmed Matches</span>
+        <h2 style="color:#15803d;">
+          ${confirmed}
+        </h2>
+      </article>
+
+      <article class="stat">
+        <span>Records Without PO</span>
+        <h2 style="color:#b45309;">
+          ${pendingPO}
+        </h2>
+      </article>
+
+    </div>
+
+<!-- 🫘 JKF — TREATMENT INTELLIGENCE -->
+
+<div id="jkfTreatmentSummary"
+     style="margin:24px 0;">
+</div>
+
+    <div class="qaTableWrap">
+
+      <table class="qaTable">
+
+        <thead>
+          <tr>
+            <th>Container</th>
+            <th>PO</th>
+            <th>Region</th>
+            <th>Port</th>
+            <th>Warehouse</th>
+            <th>Commodity</th>
+            <th>JK ETA</th>
+            <th>Logistics Status</th>
+            <th>Arrival Match</th>
+          </tr>
+        </thead>
+
+        <tbody>
+
+          ${records.map(row => `
+            <tr>
+              <td><b>${safe(row.container)}</b></td>
+              <td>${safe(row.po || "Pending")}</td>
+              <td>${safe(row.location_region)}</td>
+              <td>${safe(row.port_of_unlading)}</td>
+              <td>${safe(row.warehouse || "Not Assigned")}</td>
+              <td>${safe(row.commodity)}</td>
+              <td>${safe(row.eta_raw)}</td>
+              <td>${safe(row.source_status)}</td>
+              <td>${safe(row.match_status)}</td>
+            </tr>
+          `).join("")}
+
+        </tbody>
+
+      </table>
+
+    </div>
+
+  `;
+
+loadJKFTreatmentSummary();
+
+}
+
 function openInboundModule(module) {
 
   const requiredPermission = {
-    "arrivals": "arrivals.view",
-    "arrivals-history": "arrivals_history.view"
-  };
+  "arrivals": "arrivals.view",
+  "arrivals-history": "arrivals_history.view",
+  "logistics-pipeline": "jkf.view"
+};
 
- if (currentUserRole === "QC Lead") {
+// 🫘 JKF — ACCESS CONTROL
+
+if (module === "logistics-pipeline") {
+
+  if (
+    !hasPermission("jkf.view") ||
+    !hasPermission("arrivals.view")
+  ) {
+    console.warn("Access denied to Logistics Pipeline");
+    return;
+  }
+
+}
+
+if (currentUserRole === "QC Lead") {
+
   const permission = requiredPermission[module];
 
   if (!permission || !hasPermission(permission)) {
     console.warn("Access denied to inbound module:", module);
     return;
   }
+
 }
 
-  const home = $("inboundHomeGrid");
-  const content = $("inboundModuleContent");
+const home = $("inboundHomeGrid");
+const content = $("inboundModuleContent");
 
-  if (!home || !content) return;
+if (!home || !content) return;
 
-  home.style.display = "none";
+home.style.display = "none";
+
+// 🫘 JKF — LOGISTICS PIPELINE
+
+if (module === "logistics-pipeline") {
+
+  content.innerHTML = `
+    <section class="qaPanel">
+
+      <button class="secondaryBtn"
+              onclick="backToInboundHome()">
+        ← Back
+      </button>
+
+      <div class="qaPanelHeader" style="margin-top:18px;">
+        <div>
+          <h2>🚢 Logistics Pipeline</h2>
+          <p>Container logistics, customs release, and arrival matching.</p>
+        </div>
+      </div>
+
+      <div id="jkfPipelineContent">
+        <p>Logistics data not loaded yet.</p>
+      </div>
+
+    </section>
+  `;
+
+  loadJKFLogisticsPipeline();
+
+  return;
+}
 
   if (module === "arrivals" || module === "arrivals-history") {
 
@@ -4376,15 +4781,44 @@ ${isHistory ? `
 
   </div>
 ` : ""}
+
+${!isHistory ? `
+
+<div style="
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:16px;
+  padding:10px 12px;
+  font-size:11px;
+  color:#64748b;
+">
+
+  <span>🟢 Picked Up</span>
+  <span>🟡 Available for Pickup</span>
+  <span>🔵 ISF Filed / In Route</span>
+  <span>🔴 Hold / Failed CT</span>
+  <span>⚪ Pending / Unknown</span>
+
+  <span id="arrivalLogisticsSnapshot"
+        style="margin-left:auto;">
+    JKF snapshot: Loading...
+  </span>
+
+</div>
+
+` : ""}
+
 <div class="qaTableWrap">
           <table class="qaTable">
             <thead>
               <tr>
               <th style="width:40px;"></th>
 ${!isHistory ? `
-  <th title="Packing List Uploaded" style="width:85px; text-align:center;">
-    📋 PL Uploaded
-  </th>
+  <th title="Logistics Status"
+    style="width:42px; text-align:center;">
+  🚦
+</th>
 ` : ""}
 <th>JK ETA</th>
 <th>WH</th>
@@ -4400,7 +4834,7 @@ ${!isHistory ? `
 ${isHistory
   ? `<th>Arrival Notes</th>`
   : `<th>Status</th><th>Priority</th>`
-} 
+}
               </tr>
             </thead>
 
@@ -4413,12 +4847,36 @@ ${isHistory
         </div>
       </section>
     `;
-    
+
     loadInboundArrivals();
 
-$("arrivalSearch")?.addEventListener("input", () => {
-  console.log("Typing search:", $("arrivalSearch").value);
-  loadInboundArrivals();
+// 🫘 ARRIVALS — SMART SEARCH
+
+let arrivalSearchTimer;
+
+const arrivalSearchInput = $("arrivalSearch");
+
+arrivalSearchInput?.addEventListener("input", () => {
+
+  clearTimeout(arrivalSearchTimer);
+
+  arrivalSearchTimer = setTimeout(() => {
+
+    if ($("arrivalSearch") !== arrivalSearchInput) {
+      return;
+    }
+
+    expandedArrivalId = null;
+
+    loadInboundArrivals({
+
+      reuseArrivals: true,
+      reuseManifest: true
+
+    });
+
+  }, 250);
+
 });
 // 🫘 LIVE ARRIVALS — FILTER EVENTS
 
@@ -4434,12 +4892,14 @@ const liveFilterIds = [
 ];
 
 liveFilterIds.forEach(id => {
-
   $(id)?.addEventListener("change", () => {
     expandedArrivalId = null;
-    loadInboundArrivals();
-  });
 
+    loadInboundArrivals({
+      reuseArrivals: true,
+      reuseManifest: true
+    });
+  });
 });
 
 // 🫘 LIVE ARRIVALS — CLEAR ALL FILTERS
@@ -4455,10 +4915,13 @@ $("clearLiveArrivalFilters")?.addEventListener("click", () => {
     $("arrivalSearch").value = "";
   }
 
-  currentArrivalHealthFilter = "all";
-  expandedArrivalId = null;
+ currentArrivalHealthFilter = "all";
+expandedArrivalId = null;
 
-  loadInboundArrivals();
+loadInboundArrivals({
+  reuseArrivals: true,
+  reuseManifest: true
+});
 
 });
 return;
@@ -5604,7 +6067,7 @@ alert(
   `Existing arrivals updated: ${updateArrivals.length}\n` +
   `Skipped: ${uniqueRecords.length - newArrivals.length - updateArrivals.length}`
 );
-  
+
 currentArrivalView =
   importMode === "historical"
     ? "historical"
@@ -6018,7 +6481,12 @@ window.setArrivalHealthFilter = function setArrivalHealthFilter(filter) {
   currentArrivalHealthFilter =
     currentArrivalHealthFilter === filter ? "all" : filter;
 
-  loadInboundArrivals();
+  expandedArrivalId = null;
+
+  loadInboundArrivals({
+    reuseArrivals: true,
+    reuseManifest: true
+  });
 };
 
 function getArrivalTreatmentAlert(container) {
@@ -6218,7 +6686,7 @@ const visibleHistoryLines = selectedHistoryVariety
         .some(v => v.trim().toLowerCase() === selectedHistoryVariety)
     )
   : lines;
- 
+
    const treatmentAlert = getArrivalTreatmentAlert(container);
    const releaseDetails = getArrivalReleaseDetails(container);
 
@@ -6920,11 +7388,43 @@ window.saveContainerSetTemperature = async function saveContainerSetTemperature(
   await loadInboundArrivals();
 };
 
-async function loadInboundArrivals() {
+// 🫘 ARRIVALS — MANIFEST CACHE
+
+const arrivalManifestCache = new WeakMap();
+const arrivalHeaderCache = new WeakMap();
+
+let arrivalLoadSequence = 0;
+
+// 🫘 ARRIVALS HISTORY — SMART FILTERS
+
+function applyArrivalHistoryFilters() {
+
+  expandedArrivalId = null;
+
+  loadInboundArrivals({
+
+    reuseArrivals: true,
+    reuseManifest: true
+
+  });
+
+}
+
+async function loadInboundArrivals(options = {}) {
   console.log("Loading arrivals...");
 
   const tbody = $("inboundTableBody");
   if (!tbody) return;
+
+const loadSequence = ++arrivalLoadSequence;
+
+if (options.reuseArrivals !== true) {
+  arrivalHeaderCache.delete(tbody);
+}
+
+if (options.reuseManifest !== true) {
+  arrivalManifestCache.delete(tbody);
+}
 
   let arrivalsQuery = supabaseClient
   .from("arrival_containers")
@@ -6946,154 +7446,346 @@ if (currentArrivalView === "all") {
   // show all arrival records
 }
 
-const { data, error } = await arrivalsQuery;
+// 🫘 ARRIVALS — HEADER CACHE
+
+let data;
+let error = null;
+
+const requestedView = currentArrivalView;
+
+const isCurrentArrivalLoad = () =>
+  loadSequence === arrivalLoadSequence &&
+  $("inboundTableBody") === tbody &&
+  currentArrivalView === requestedView;
+
+const cachedArrivals =
+  arrivalHeaderCache.get(tbody);
+
+const canReuseArrivals =
+
+  options.reuseArrivals === true &&
+
+  cachedArrivals &&
+
+  cachedArrivals.view === requestedView &&
+
+  Date.now() - cachedArrivals.savedAt <
+  (requestedView === "historical" ? 300000 : 60000);
+
+if (canReuseArrivals) {
+
+  data = [...cachedArrivals.rows];
+
+  console.log(
+    "🫘 ARRIVALS — HEADER CACHE HIT",
+    data.length
+  );
+
+} else {
+
+  const result = await arrivalsQuery;
+
+if (!isCurrentArrivalLoad()) return;
+
+data = result.data;
+error = result.error;
+
+  if (!error) {
+
+    arrivalHeaderCache.set(tbody, {
+      view: requestedView,
+      rows: [...(data || [])],
+      savedAt: Date.now()
+    });
+
+  } else {
+
+    arrivalHeaderCache.delete(tbody);
+
+    console.error("Load arrivals error:", error);
+
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="15">
+          Error loading arrivals.
+        </td>
+      </tr>
+    `;
+
+    return;
+
+  }
+
+}
 
   const arrivalIds = (data || []).map(r => r.id);
+
+// 🫘 ARRIVALS — MANIFEST CACHE LOOKUP
 
 let manifestLines = [];
 let manifestError = null;
 let offset = 0;
 
-while (true) {
-  const { data: batch, error } = await supabaseClient
-    .from("arrival_manifest_lines")
-    .select("*")
-    .in("container_id", arrivalIds)
-    .order("id", { ascending: true })
-    .range(offset, offset + 999);
+const manifestCacheKey =
+  [...arrivalIds].sort().join("|");
 
-  if (error) {
-    manifestError = error;
-    break;
+const cachedManifest =
+  arrivalManifestCache.get(tbody);
+
+const canReuseManifest =
+
+  options.reuseManifest === true &&
+
+  cachedManifest &&
+
+  cachedManifest.key === manifestCacheKey &&
+
+  Date.now() - cachedManifest.savedAt <
+  (currentArrivalView === "historical" ? 300000 : 60000);
+
+// 🫘 Reuse recently loaded manifests
+
+if (canReuseManifest) {
+
+  manifestLines = cachedManifest.lines;
+
+  console.log(
+    "🫘 ARRIVALS — MANIFEST CACHE HIT",
+    manifestLines.length
+  );
+
+} else {
+
+  while (arrivalIds.length > 0) {
+
+    const { data: batch, error } =
+      await supabaseClient
+        .from("arrival_manifest_lines")
+        .select("*")
+        .in("container_id", arrivalIds)
+        .order("id", { ascending: true })
+        .range(offset, offset + 999);
+
+if (!isCurrentArrivalLoad()) return;
+
+    if (error) {
+
+      manifestError = error;
+      break;
+
+    }
+
+    manifestLines.push(...(batch || []));
+
+    if (!batch || batch.length < 1000) {
+      break;
+    }
+
+    offset += 1000;
+
   }
 
-  manifestLines.push(...(batch || []));
+  if (!manifestError) {
 
-  if (!batch || batch.length < 1000) break;
+    arrivalManifestCache.set(tbody, {
+      key: manifestCacheKey,
+      lines: manifestLines,
+      savedAt: Date.now()
+    });
 
-  offset += 1000;
+  } else {
+
+    arrivalManifestCache.delete(tbody);
+
+  }
+
 }
   console.log("🔎 MANIFEST LINES LOADED:", manifestLines?.length);
 
-  // 🫘 LOAD PACK DATE VERIFICATIONS
+// 🫘 ARRIVALS — ON-DEMAND VERIFICATIONS
 
-const { data: packDateVerifications, error: packDateError } =
-  await supabaseClient
-    .from("pack_date_verifications")
-    .select("*")
-    .in("container_id", arrivalIds)
-    .order("verified_at", { ascending: false });
+const verificationArrivalId =
 
-if (packDateError) {
-  console.error("Pack Date Verifications error:", packDateError);
-}
+  expandedArrivalId &&
+  arrivalIds.includes(expandedArrivalId)
 
-console.log("🫘 PACK DATE VERIFICATIONS LOADED:", {
-  total: packDateVerifications?.length || 0,
-  records: packDateVerifications,
-  error: packDateError
-});
-
-// 🫘 PACK DATE — LATEST VERIFICATION BY MANIFEST LINE
+    ? expandedArrivalId
+    : null;
 
 const packDateVerificationByLineId = {};
-
-(packDateVerifications || []).forEach(v => {
-  if (!packDateVerificationByLineId[v.manifest_line_id]) {
-    packDateVerificationByLineId[v.manifest_line_id] = v;
-  }
-});
-
-window.packDateVerificationByLineId = packDateVerificationByLineId;
-
-// 🫘 LOAD WALMART SCAN VERIFICATIONS
-
-const { data: walmartScanVerifications, error: walmartScanError } =
-  await supabaseClient
-    .from("walmart_scan_verifications")
-    .select("*")
-    .in("container_id", arrivalIds)
-    .order("verified_at", { ascending: false });
-
-if (walmartScanError) {
-  console.error("Walmart Scan Verifications error:", walmartScanError);
-}
-
-// 🫘 WALMART SCAN — LATEST VERIFICATION BY MANIFEST LINE
-
 const walmartScanVerificationByLineId = {};
 
-(walmartScanVerifications || []).forEach(v => {
-  if (!walmartScanVerificationByLineId[v.manifest_line_id]) {
-    walmartScanVerificationByLineId[v.manifest_line_id] = v;
+if (verificationArrivalId) {
+
+  const [packDateResult, walmartScanResult] =
+    await Promise.all([
+
+      supabaseClient
+        .from("pack_date_verifications")
+        .select("*")
+        .eq("container_id", verificationArrivalId)
+        .order("verified_at", { ascending: false }),
+
+      supabaseClient
+        .from("walmart_scan_verifications")
+        .select("*")
+        .eq("container_id", verificationArrivalId)
+        .order("verified_at", { ascending: false })
+
+    ]);
+
+    if (!isCurrentArrivalLoad()) return;
+
+  if (packDateResult.error) {
+    console.error(
+      "Pack Date error:",
+      packDateResult.error
+    );
   }
-});
 
-window.walmartScanVerificationByLineId = walmartScanVerificationByLineId;
+  if (walmartScanResult.error) {
+    console.error(
+      "Walmart Scan error:",
+      walmartScanResult.error
+    );
+  }
 
+  (packDateResult.data || []).forEach(v => {
+
+    if (!packDateVerificationByLineId[v.manifest_line_id]) {
+
+      packDateVerificationByLineId[v.manifest_line_id] = v;
+
+    }
+
+  });
+
+  (walmartScanResult.data || []).forEach(v => {
+
+    if (!walmartScanVerificationByLineId[v.manifest_line_id]) {
+
+      walmartScanVerificationByLineId[v.manifest_line_id] = v;
+
+    }
+
+  });
+
+  console.log("🫘 ARRIVALS — VERIFICATIONS ON DEMAND", {
+    arrivalId: verificationArrivalId,
+    packDate: packDateResult.data?.length || 0,
+    walmart: walmartScanResult.data?.length || 0
+  });
+
+} else {
+
+  console.log(
+    "🫘 ARRIVALS — VERIFICATION LOAD SKIPPED"
+  );
+
+}
+
+window.packDateVerificationByLineId =
+  packDateVerificationByLineId;
+
+window.walmartScanVerificationByLineId =
+  walmartScanVerificationByLineId;
 if (manifestError) {
   console.error("Manifest lines error:", manifestError);
 }
 
-// 🫘 ARRIVALS — PAGINATED QC INSPECTION SAMPLES
+// 🫘 ARRIVALS — ON-DEMAND QC INSPECTION SAMPLES
 
 const inspectionSamples = [];
 let inspectionSamplesError = null;
 
-const inspectionPageSize = 500;
+const detailArrivalId =
+  expandedArrivalId &&
+  arrivalIds.includes(expandedArrivalId)
+    ? expandedArrivalId
+    : null;
 
-for (let start = 0; ; start += inspectionPageSize) {
+// 🫘 Only load samples when an arrival is expanded
 
-  const { data, error } = await supabaseClient
-    .from("qc_inspection_samples")
-    .select(`
-      id,
-      inspection_id,
-      pallet_number,
-      qc_grade,
-      quality,
-      condition,
-      qc_inspections!inner (
+if (detailArrivalId) {
+
+  const inspectionPageSize = 500;
+
+  const inspectionStart = performance.now();
+
+  for (
+    let start = 0;
+    ;
+    start += inspectionPageSize
+  ) {
+
+    const { data, error } = await supabaseClient
+      .from("qc_inspection_samples")
+      .select(`
         id,
-        arrival_container_id,
-        source_sheet_id,
-        inspection_type
+        inspection_id,
+        pallet_number,
+        qc_grade,
+        quality,
+        condition,
+        qc_inspections!inner (
+          id,
+          arrival_container_id,
+          source_sheet_id,
+          inspection_type
+        )
+      `)
+      .eq(
+        "qc_inspections.arrival_container_id",
+        detailArrivalId
       )
-    `)
-    .order("id", { ascending: true })
-    .range(start, start + inspectionPageSize - 1);
+      .order("id", { ascending: true })
+      .range(
+        start,
+        start + inspectionPageSize - 1
+      );
 
-  if (error) {
-    inspectionSamplesError = error;
-    inspectionSamples.length = 0;
-    break;
+if (!isCurrentArrivalLoad()) return;
+
+    if (error) {
+
+      inspectionSamplesError = error;
+      inspectionSamples.length = 0;
+
+      break;
+    }
+
+    inspectionSamples.push(...(data || []));
+
+    if (!data || data.length < inspectionPageSize) {
+      break;
+    }
+
   }
 
-  inspectionSamples.push(...(data || []));
+  console.log("🫘 ARRIVALS — QC SAMPLES ON DEMAND", {
+    arrivalId: detailArrivalId,
+    samples: inspectionSamples.length,
+    elapsedMs: Math.round(
+      performance.now() - inspectionStart
+    )
+  });
 
-  if (!data || data.length < inspectionPageSize) {
-    break;
-  }
+} else {
+
+  console.log(
+    "🫘 ARRIVALS — QC SAMPLE LOAD SKIPPED"
+  );
 
 }
 
-console.log(
-  "🫘 ARRIVALS — TOTAL QC SAMPLES LOADED:",
-  inspectionSamples.length
-);
-
 if (inspectionSamplesError) {
+
   console.error(
     "Inspection samples error:",
     inspectionSamplesError
   );
+
 }
-
-console.log(
-  "🔎 SHERLOCK INSPECTION SAMPLES:",
-  inspectionSamples
-);
-
     console.log("Supabase returned:", data);
     console.log(
   "🫘 CT CONTAINERS CHECK:",
@@ -7191,8 +7883,8 @@ if (currentArrivalView === "historical") {
 
     yearSelect.value = years.includes(selectedYear) ? selectedYear : "";
 
-    yearSelect.onchange = () => loadInboundArrivals();
-    monthSelect.onchange = () => loadInboundArrivals();
+    yearSelect.onchange = applyArrivalHistoryFilters;
+    monthSelect.onchange = applyArrivalHistoryFilters;
   }
 }
 
@@ -7219,7 +7911,7 @@ if (currentArrivalView === "historical") {
       ? selectedGrower
       : "";
 
-    growerSelect.onchange = () => loadInboundArrivals();
+    growerSelect.onchange = applyArrivalHistoryFilters;
   }
 }
 
@@ -7265,7 +7957,7 @@ const commodities = [...new Set(
       ? selectedCommodity
       : "";
 
-    commoditySelect.onchange = () => loadInboundArrivals();
+    commoditySelect.onchange = applyArrivalHistoryFilters;
   }
 }
 
@@ -7315,7 +8007,7 @@ if (currentArrivalView === "historical") {
       ? selectedVariety
       : "";
 
-    varietySelect.onchange = () => loadInboundArrivals();
+    varietySelect.onchange = applyArrivalHistoryFilters;
   }
 }
 
@@ -7525,7 +8217,7 @@ if (currentArrivalView === "historical" && historyWeekSelect) {
     }).join("");
 
   historyWeekSelect.value = selectedWeek;
-  historyWeekSelect.onchange = () => loadInboundArrivals();
+  historyWeekSelect.onchange = applyArrivalHistoryFilters;
 }
 
 const historyDateFilteredData =
@@ -7714,16 +8406,28 @@ return !searchValue || text.includes(searchValue);
       </button>
       </td>
 ${currentArrivalView === "live" ? `
+
   <td style="text-align:center;">
-    <input
-      type="checkbox"
-      title="Packing List Uploaded"
-      ${r.packing_list_uploaded ? "checked" : ""}
-      ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_packing_list") ? "disabled" : ""}
-      onchange="updatePackingListUploaded('${r.id}', this.checked)"
-      style="width:18px; height:18px; cursor:pointer;"
-    >
+
+    <span
+      class="arrivalLogisticsSignal"
+      data-arrival-logistics-id="${escapeHtml(String(r.id))}"
+      role="img"
+      tabindex="0"
+      aria-label="Logistics status pending"
+      title="Logistics status pending"
+      style="
+        display:inline-block;
+        width:13px;
+        height:13px;
+        border-radius:50%;
+        background:#cbd5e1;
+        vertical-align:middle;
+      ">
+    </span>
+
   </td>
+
 ` : ""}
       <td>${r.eta || "-"}</td>
 
@@ -7829,7 +8533,7 @@ ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_priority"
 }
     </tr>
     ${(() => {
-  
+
     return expandedArrivalId === r.id
     ? renderArrivalDetails(
         lines,
@@ -7841,6 +8545,127 @@ ${typeof hasPermission !== "function" || !hasPermission("arrivals.edit_priority"
 
     `;
 }).join("");
+
+if (currentArrivalView === "live") {
+  loadArrivalLogisticsSignals(tbody);
+}
+
+}
+
+// 🫘 ARRIVALS — JKF LOGISTICS SIGNALS
+
+async function loadArrivalLogisticsSignals(tbody) {
+
+  if (!tbody || !hasPermission("arrivals.view")) return;
+const snapshotInfo = $("arrivalLogisticsSnapshot");
+
+  const signals = Array.from(
+    tbody.querySelectorAll(".arrivalLogisticsSignal")
+  );
+
+  if (!signals.length) return;
+
+const signalLoadSequence = arrivalLoadSequence;
+
+const { data, error } = await supabaseClient
+  .rpc("get_arrival_logistics_signals");
+
+if (
+  signalLoadSequence !== arrivalLoadSequence ||
+  $("inboundTableBody") !== tbody ||
+  currentArrivalView !== "live"
+) return;
+
+if (error) {
+
+    console.error("🫘 JKF — LOGISTICS SIGNAL ERROR", error);
+
+    if (snapshotInfo?.isConnected) {
+    snapshotInfo.textContent = "JKF status unavailable";
+  }
+
+    signals.forEach(signal => {
+
+      if (!signal.isConnected) return;
+
+      signal.title = "Unable to load logistics status";
+      signal.setAttribute("aria-label", signal.title);
+
+    });
+
+    return;
+  }
+
+  if (snapshotInfo?.isConnected) {
+
+  const snapshot = String(
+    data?.[0]?.snapshot_local_at || ""
+  );
+
+  snapshotInfo.textContent = snapshot
+    ? `JKF snapshot: ${snapshot.slice(5, 7)}/${snapshot.slice(8, 10)}/${snapshot.slice(0, 4)} ${snapshot.slice(11, 16)} (source time)`
+    : "JKF: No confirmed signals";
+
+}
+
+  const signalsByArrival = new Map(
+    (data || []).map(row => [
+      String(row.arrival_id),
+      row
+    ])
+  );
+
+  const colors = {
+
+    green: "#16a34a",
+    yellow: "#eab308",
+    blue: "#2563eb",
+    red: "#dc2626",
+    gray: "#cbd5e1"
+
+  };
+
+  signals.forEach(signal => {
+
+    if (!signal.isConnected || !tbody.contains(signal)) {
+      return;
+    }
+
+    const arrivalId =
+      signal.dataset.arrivalLogisticsId;
+
+    const record =
+      signalsByArrival.get(arrivalId);
+
+    if (!record) {
+
+      signal.title = "No confirmed JKF match";
+      signal.setAttribute("aria-label", signal.title);
+
+      return;
+    }
+
+    const color =
+      colors[record.logistics_signal] || colors.gray;
+
+    signal.style.backgroundColor = color;
+
+    const snapshot = String(
+      record.snapshot_local_at || ""
+    );
+
+    const snapshotLabel = snapshot
+      ? `${snapshot.slice(5, 7)}/${snapshot.slice(8, 10)}/${snapshot.slice(0, 4)} ${snapshot.slice(11, 19)}`
+      : "Unknown";
+
+    signal.title =
+      `${record.logistics_status || "Unknown"}\n` +
+      `JKF snapshot: ${snapshotLabel}`;
+
+    signal.setAttribute("aria-label", signal.title);
+
+  });
+
 }
 
 window.updateArrivalField = async function updateArrivalField(id, field, value) {
@@ -7959,7 +8784,13 @@ const updates = {
     console.error("Status history error:", historyError);
   }
 }
-  await loadInboundArrivals();
+  await loadInboundArrivals({
+  reuseManifest: [
+    "warehouse",
+    "warehouse_eta",
+    "door"
+  ].includes(field)
+});
 }
 
 // 🫘 ARRIVALS — PACKING LIST UPLOADED CHECKBOX
@@ -8003,7 +8834,9 @@ window.toggleArrivalDetails = function(id){
         expandedArrivalId = id;
     }
 
-    loadInboundArrivals();
+    loadInboundArrivals({
+  reuseManifest: true
+});
 
 }
 
