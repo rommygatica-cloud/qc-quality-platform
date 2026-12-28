@@ -203,6 +203,7 @@ async function connectJKFFolder() {
       `${fileCount} JKF CSV files detected.`;
 
     document.getElementById("jkfStopSyncBtn").disabled = false;
+    document.getElementById("jkfSyncNowBtn").disabled = false;
 
     console.log("🫘 JKF FOLDER CONNECTED:", fileCount);
 
@@ -243,3 +244,155 @@ supabaseClient.auth.onAuthStateChange((event, session) => {
   }
 
 });
+
+// 🫘 JKF AUTO SYNC — IMPORT ENGINE
+
+let jkfSyncRunning = false;
+
+async function runJKFSync() {
+
+  if (
+    jkfSyncRunning ||
+    !jkfFolderHandle ||
+    !jkfSyncUserId ||
+    !hasPermission("jkf.import")
+  ) return;
+
+  const folder = jkfFolderHandle;
+  const userId = jkfSyncUserId;
+  const generation = jkfSyncGeneration;
+
+  const isCurrent = () =>
+    generation === jkfSyncGeneration &&
+    folder === jkfFolderHandle &&
+    hasPermission("jkf.import") === true;
+
+  const status = document.getElementById("jkfSyncStatus");
+  const result = document.getElementById("jkfSyncResult");
+  const syncBtn = document.getElementById("jkfSyncNowBtn");
+  const lastRun = document.getElementById("jkfSyncLastRun");
+
+  jkfSyncRunning = true;
+  syncBtn.disabled = true;
+
+  let imported = 0;
+  let skipped = 0;
+  let totalRows = 0;
+
+  try {
+
+    if (await folder.queryPermission({ mode: "read" }) !== "granted") {
+      throw new Error("Folder permission expired. Please reconnect.");
+    }
+
+    const files = [];
+
+    for await (const entry of folder.values()) {
+
+      if (!isCurrent()) return;
+
+      if (
+        entry.kind === "file" &&
+        /^Container Status \(\d{4}-\d{2}-\d{2}_\d{6}\)\.csv$/.test(entry.name)
+      ) {
+        files.push(entry);
+      }
+
+    }
+
+    files.sort((a, b) => a.name.localeCompare(b.name));
+
+    for (let i = 0; i < files.length; i++) {
+
+      if (!isCurrent()) return;
+
+      status.textContent =
+        `Importing ${i + 1} of ${files.length}...`;
+
+      const file = await files[i].getFile();
+      const prepared = await prepareJKFSnapshot(file);
+
+      if (!isCurrent()) return;
+
+      const { data: sessionData, error: sessionError } =
+        await supabaseClient.auth.getSession();
+
+      if (!isCurrent()) return;
+
+      if (
+        sessionError ||
+        sessionData.session?.user.id !== userId
+      ) {
+        throw new Error("Session changed. Please reconnect.");
+      }
+
+      const { data, error } = await supabaseClient.rpc(
+        "import_jkf_snapshot",
+        {
+          p_source_filename: prepared.filename,
+          p_file_sha256: prepared.hash,
+          p_rows: prepared.rows
+        }
+      );
+
+      if (!isCurrent()) return;
+
+      if (error) {
+        throw new Error(`${file.name}: ${error.message}`);
+      }
+
+      if (
+        data?.status === "imported" &&
+        data.rows_imported === prepared.rows.length
+      ) {
+        imported++;
+        totalRows += data.rows_imported;
+
+      } else if (data?.status === "skipped") {
+
+        skipped++;
+
+      } else {
+
+        throw new Error(`${file.name}: Manual review required.`);
+
+      }
+
+    }
+
+    status.textContent = "Connected — Sync completed";
+
+    result.textContent =
+      `Imported: ${imported} | Skipped: ${skipped} | Rows: ${totalRows}`;
+
+    console.log("🫘 JKF SYNC COMPLETE:", {
+      imported,
+      skipped,
+      totalRows
+    });
+
+  } catch (error) {
+
+    if (isCurrent()) {
+      status.textContent = "Sync stopped — Review required";
+
+      result.textContent =
+        `Imported: ${imported} | Skipped: ${skipped} | Error: ${error.message}`;
+    }
+
+  } finally {
+
+    jkfSyncRunning = false;
+
+    if (isCurrent()) {
+      syncBtn.disabled = false;
+      lastRun.textContent =
+        `Last attempt: ${new Date().toLocaleString()}`;
+    }
+
+  }
+
+}
+
+document.getElementById("jkfSyncNowBtn")
+  ?.addEventListener("click", runJKFSync);
