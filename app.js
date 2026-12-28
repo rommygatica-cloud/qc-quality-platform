@@ -188,7 +188,8 @@ function show(id) {
     barcode: "Barcode Verification",
     traceability: "Traceability Search",
     qa: "QA Management",
-    admin: "Administration"
+"qc-administration": "QC Administration",
+admin: "Administration"
   };
 
   $("pageTitle").textContent = names[id] || "Dashboard";
@@ -202,6 +203,16 @@ function show(id) {
 
 if (id === "qa") {
   window.backToQAHome();
+  window.scrollTo(0, 0);
+}
+
+// 🫘 QC ADMINISTRATION
+if (id === "qc-administration") {
+
+  if (typeof window.openQCAdministration === "function") {
+    window.openQCAdministration();
+  }
+
   window.scrollTo(0, 0);
 }
 

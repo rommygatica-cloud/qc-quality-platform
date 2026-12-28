@@ -284,7 +284,12 @@ function applyRoleAccess(role) {
           ? ["tolerances"]
           : [])
       ]
-    : ROLE_ACCESS[role] || ["dashboard"];
+    : [...(ROLE_ACCESS[role] || ["dashboard"])];
+
+// 🫘 QC ADMINISTRATION — VERIFIED ACCESS
+if (canAccessView("qc-administration")) {
+  allowedViews.push("qc-administration");
+}
 
 
   document
@@ -292,6 +297,9 @@ function applyRoleAccess(role) {
     .forEach(btn => {
 
       const view = btn.dataset.view;
+      if (view === "qc-administration") {
+  btn.hidden = !allowedViews.includes(view);
+}
 
       if (!allowedViews.includes(view)) {
 
@@ -360,6 +368,14 @@ function applyRoleAccess(role) {
 */
 
 function canAccessView(viewId) {
+
+  // 🫘 QC ADMINISTRATION — RESTRICTED ACCESS
+  if (viewId === "qc-administration") {
+    return (
+      typeof window.canAccessQCAdministration === "function" &&
+      window.canAccessQCAdministration() === true
+    );
+  }
 
   if (currentUserRole === "QC Lead") {
 
@@ -723,10 +739,33 @@ async function checkAuth() {
   |--------------------------------------------------------------------------
   */
 
-  await loadUserPermissions(
-    currentUserRoleId
-  );
+ await loadUserPermissions(
+  currentUserRoleId
+);
 
+// 🫘 JKF AUTO SYNC — REFRESH ACCESS
+if (
+  !isPasswordRecovery &&
+  typeof window.refreshJKFSyncAccess === "function"
+) {
+  window.refreshJKFSyncAccess();
+}
+
+// 🫘 QC FINANCE — VERIFY AUTHORIZED USER
+if (
+  !isPasswordRecovery &&
+  typeof window.refreshQCFinanceAccess === "function"
+) {
+  await window.refreshQCFinanceAccess(session.user.id);
+}
+
+  // 🫘 QC FINANCE — VERIFY AUTHORIZED USER
+if (
+  !isPasswordRecovery &&
+  typeof window.refreshQCFinanceAccess === "function"
+) {
+  await window.refreshQCFinanceAccess(session.user.id);
+}
 
   /*
   |--------------------------------------------------------------------------

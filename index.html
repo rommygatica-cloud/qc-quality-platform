@@ -31,7 +31,17 @@
       <button class="nav" data-view="barcode">Barcode Verification</button>
       <button class="nav" data-view="traceability">Traceability Search</button>
       <button class="nav" data-view="qa">QA Management</button>
-      <button id="adminMenu" class="nav" data-view="admin">Administration</button>
+
+<button
+  id="qcAdministrationMenu"
+  class="nav"
+  data-view="qc-administration"
+  hidden
+  style="display:none;">
+  QC Administration
+</button>
+
+<button id="adminMenu" class="nav" data-view="admin">Administration</button>
 
 <button id="logoutBtn" type="button" class="logoutMenuBtn">
   🚪 Logout
@@ -428,6 +438,18 @@
 
 </section>
 
+<!-- QC ADMINISTRATION -->
+<section id="qc-administration" class="view">
+
+  <div class="pageIntro">
+    <h2>QC Administration</h2>
+    <p>Manage service providers, inspection costs, invoices, and workforce operations.</p>
+  </div>
+
+  <div id="qcAdministrationContent"></div>
+
+</section>
+
 <section id="admin" class="view">
 
   <div class="pageIntro">
@@ -542,10 +564,50 @@
           </button>
 
           <div id="barcodeImportResult"></div>
-
+          
         </div>
 
       </div>
+
+<!-- 🫘 JKF AUTO SYNC -->
+<div
+  id="jkfSyncPanel"
+  class="adminPanel"
+  style="display:none;"
+>
+
+  <h3>JKF Auto Sync</h3>
+
+  <p>
+    Synchronize hourly container status files
+    from the authorized local folder.
+  </p>
+
+  <div class="adminForm">
+
+    <div id="jkfSyncStatus" role="status">
+      Not connected
+    </div>
+
+    <button id="jkfConnectFolderBtn" type="button">
+      Connect Folder
+    </button>
+
+    <button id="jkfSyncNowBtn" type="button" disabled>
+      Sync Now
+    </button>
+
+    <button id="jkfStopSyncBtn" type="button" disabled>
+      Stop Auto Sync
+    </button>
+
+    <div id="jkfSyncLastRun"></div>
+
+    <div id="jkfSyncResult" aria-live="polite"></div>
+
+  </div>
+
+</div>
 
     </div>
 
@@ -734,9 +796,11 @@
   <script src="quality-intelligence.js?v=3"></script>
   <script src="inspection-import.js?v=9"></script>
   <script src="app.js?v=qa-management-139"></script>
+  <script src="qc-finance.js?v=1"></script>
   <script src="traceability.js?v=1"></script>
   <script src="qa-management.js?v=1"></script>
   <script src="https://unpkg.com/@zxing/browser@0.1.5/umd/zxing-browser.min.js"></script>
   <script src="barcode.js?v=1"></script>
+  <script src="jkf-sync.js?v=1"></script>
 </body>
 </html>
