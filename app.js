@@ -131,7 +131,20 @@ function show(id) {
     alert("You do not have permission to access this section.");
     return;
   }
+// 🫘 QC FINANCE — CLEAR SENSITIVE VIEW
 
+if (id !== "qc-administration") {
+
+  const financeContent =
+    document.getElementById("qcAdministrationContent");
+
+  if (financeContent) {
+
+    financeContent.replaceChildren();
+
+  }
+
+}
   document.querySelectorAll(".view").forEach(v => {
     v.classList.remove("active");
     v.style.display = "none";
