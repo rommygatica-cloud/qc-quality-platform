@@ -102,6 +102,175 @@ async function prepareJKFSnapshot(file) {
 
 }
 
+async function getJKFFileHash(file) {
+
+  const buffer = await file.arrayBuffer();
+
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    buffer
+  );
+
+  return Array.from(new Uint8Array(digest))
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+
+}
+
+async function copyJKFToProcessed(
+  file,
+  expectedHash,
+  processedFolder,
+  assertCurrent
+) {
+
+  await assertCurrent();
+
+  if (await getJKFFileHash(file) !== expectedHash) {
+    throw new Error("Source file integrity check failed.");
+  }
+
+  let destination = null;
+
+  try {
+
+    destination =
+      await processedFolder.getFileHandle(file.name);
+
+  } catch (error) {
+
+    if (error.name !== "NotFoundError") throw error;
+
+  }
+
+  if (destination) {
+
+    const existing = await destination.getFile();
+
+    if (await getJKFFileHash(existing) !== expectedHash) {
+      throw new Error(
+        `Different file already exists in Processed: ${file.name}`
+      );
+    }
+
+    return destination;
+
+  }
+
+  await assertCurrent();
+
+  destination = await processedFolder.getFileHandle(
+    file.name,
+    { create: true }
+  );
+
+  if ((await destination.getFile()).size !== 0) {
+    throw new Error("Archive destination already contains data.");
+  }
+
+  const writer = await destination.createWritable();
+
+  try {
+
+    await assertCurrent();
+
+    if ((await destination.getFile()).size !== 0) {
+      throw new Error("Archive destination changed.");
+    }
+
+    await writer.write(file);
+
+    await assertCurrent();
+
+    await writer.close();
+
+  } catch (error) {
+
+    try {
+      await writer.abort();
+    } catch {}
+
+    throw error;
+
+  }
+
+  const archived = await destination.getFile();
+
+  if (await getJKFFileHash(archived) !== expectedHash) {
+    throw new Error("Archive integrity verification failed.");
+  }
+
+  return destination;
+
+}
+async function archiveJKFFile(
+  sourceHandle,
+  file,
+  expectedHash,
+  pendingFolder,
+  processedFolder,
+  assertCurrent
+) {
+
+  await assertCurrent();
+
+  if (
+    !/^Container Status \(\d{4}-\d{2}-\d{2}_\d{6}\)\.csv$/
+      .test(file.name)
+  ) {
+    throw new Error("Invalid JKF archive filename.");
+  }
+
+  if (
+    await pendingFolder.queryPermission({
+      mode: "readwrite"
+    }) !== "granted" ||
+    await processedFolder.queryPermission({
+      mode: "readwrite"
+    }) !== "granted"
+  ) {
+    throw new Error("Archive permission expired.");
+  }
+
+  const destination = await copyJKFToProcessed(
+    file,
+    expectedHash,
+    processedFolder,
+    assertCurrent
+  );
+
+  const currentSource =
+    await pendingFolder.getFileHandle(file.name);
+
+  if (
+    !(await currentSource.isSameEntry(sourceHandle)) ||
+    await getJKFFileHash(
+      await currentSource.getFile()
+    ) !== expectedHash
+  ) {
+    throw new Error("Pending file changed during archiving.");
+  }
+
+  const currentDestination =
+    await processedFolder.getFileHandle(file.name);
+
+  if (
+    !(await currentDestination.isSameEntry(destination)) ||
+    await getJKFFileHash(
+      await currentDestination.getFile()
+    ) !== expectedHash
+  ) {
+    throw new Error("Processed verification failed.");
+  }
+
+  await assertCurrent();
+
+  await pendingFolder.removeEntry(file.name);
+
+  console.log("🫘 JKF ARCHIVED:", file.name);
+
+}
+
 // 🫘 JKF AUTO SYNC — ACCESS CONTROL
 
 window.refreshJKFSyncAccess = function () {
@@ -114,6 +283,16 @@ window.refreshJKFSyncAccess = function () {
     typeof hasPermission === "function" &&
     hasPermission("jkf.import") === true;
 
+if (
+  !allowed ||
+  (
+    jkfProcessedHandle &&
+    !hasPermission("jkf.manage")
+  )
+) {
+  disconnectJKFSync();
+}
+
   panel.style.display = allowed ? "" : "none";
 
   console.log("🫘 JKF AUTO SYNC — ACCESS:", allowed);
@@ -122,6 +301,7 @@ window.refreshJKFSyncAccess = function () {
 // 🫘 JKF AUTO SYNC — FOLDER CONNECTION
 
 let jkfFolderHandle = null;
+let jkfProcessedHandle = null;
 let jkfSyncUserId = null;
 let jkfSyncTimer = null;
 let jkfSyncGeneration = 0;
@@ -193,12 +373,14 @@ function disconnectJKFSync() {
 
   pauseJKFAutoSync();
   jkfFolderHandle = null;
-  jkfSyncUserId = null;
+jkfProcessedHandle = null;
+jkfSyncUserId = null;
 
   document.getElementById("jkfSyncStatus").textContent =
     "Not connected";
 
   document.getElementById("jkfConnectFolderBtn").disabled = false;
+  document.getElementById("jkfConnectArchiveBtn").disabled = false;
   document.getElementById("jkfSyncNowBtn").disabled = true;
   document.getElementById("jkfStopSyncBtn").disabled = true;
   document.getElementById("jkfSyncResult").textContent = "";
@@ -206,13 +388,25 @@ function disconnectJKFSync() {
 
 }
 
-async function connectJKFFolder() {
+async function connectJKFFolder(archiveMode = false) {
+
+  const useArchive = archiveMode === true;
 
   if (!hasPermission("jkf.import")) return;
 
   const status = document.getElementById("jkfSyncStatus");
-  const connectBtn = document.getElementById("jkfConnectFolderBtn");
+  if (
+  useArchive &&
+  !hasPermission("jkf.manage")
+) {
+  status.textContent =
+    "You are not authorized to archive JKF files.";
 
+  return;
+}
+  const connectBtn = document.getElementById("jkfConnectFolderBtn");
+const archiveBtn =
+  document.getElementById("jkfConnectArchiveBtn");
   if (typeof window.showDirectoryPicker !== "function") {
     status.textContent = "Folder access is not supported in this browser.";
     return;
@@ -221,13 +415,36 @@ async function connectJKFFolder() {
   const generation = ++jkfSyncGeneration;
 
   connectBtn.disabled = true;
-
+archiveBtn.disabled = true;
   try {
 
-    const folder = await window.showDirectoryPicker({
-      id: "jkf-pending",
-      mode: "read"
-    });
+    const selectedFolder = await window.showDirectoryPicker({
+  id: useArchive ? "jkf-integration" : "jkf-pending",
+  mode: useArchive ? "readwrite" : "read"
+});
+
+let folder = selectedFolder;
+let processedFolder = null;
+
+if (useArchive) {
+
+  const validRoot =
+    selectedFolder.name.toLowerCase() === "jkf integration" ||
+    (
+      window.location.hostname === "localhost" &&
+      selectedFolder.name === "JKF-Sync-Test"
+    );
+
+  if (!validRoot) {
+    throw new Error("Please select the JKF Integration folder.");
+  }
+
+  folder = await selectedFolder.getDirectoryHandle("Pending");
+
+  processedFolder =
+    await selectedFolder.getDirectoryHandle("Processed");
+
+}
 
     if (generation !== jkfSyncGeneration) return;
 
@@ -240,7 +457,22 @@ async function connectJKFFolder() {
     if (error || !data.session || !hasPermission("jkf.import")) {
       throw new Error("Unauthorized session.");
     }
+if (
+  useArchive &&
+  (
+    await folder.queryPermission({
+      mode: "readwrite"
+    }) !== "granted" ||
 
+    await processedFolder.queryPermission({
+      mode: "readwrite"
+    }) !== "granted"
+  )
+) {
+  throw new Error(
+    "Archiving requires read and write permission."
+  );
+}
     let fileCount = 0;
 
     for await (const entry of folder.values()) {
@@ -255,7 +487,8 @@ async function connectJKFFolder() {
     if (generation !== jkfSyncGeneration) return;
 
     jkfFolderHandle = folder;
-    jkfSyncUserId = data.session.user.id;
+jkfProcessedHandle = processedFolder;
+jkfSyncUserId = data.session.user.id;
 
     status.textContent = `Connected: ${folder.name} — Read only`;
 
@@ -268,8 +501,9 @@ async function connectJKFFolder() {
     console.log("🫘 JKF FOLDER CONNECTED:", fileCount);
 startJKFAutoSync();
 
-status.textContent =
-  `Connected: ${folder.name} — Read only | Auto Sync active`;
+status.textContent = useArchive
+  ? "Connected: Pending + Processed — Archive mode"
+  : "Connected: Pending — Read only | Auto Sync active";
   } catch (error) {
 
     if (generation !== jkfSyncGeneration) return;
@@ -285,7 +519,14 @@ status.textContent =
 }
 
 document.getElementById("jkfConnectFolderBtn")
-  ?.addEventListener("click", connectJKFFolder);
+  ?.addEventListener("click", () => {
+    connectJKFFolder(false);
+  });
+
+document.getElementById("jkfConnectArchiveBtn")
+  ?.addEventListener("click", () => {
+    connectJKFFolder(true);
+  });
 
 document.getElementById("jkfStopSyncBtn")
   ?.addEventListener("click", disconnectJKFSync);
@@ -322,13 +563,39 @@ async function runJKFSync() {
   ) return;
 
   const folder = jkfFolderHandle;
-  const userId = jkfSyncUserId;
-  const generation = jkfSyncGeneration;
+const processedFolder = jkfProcessedHandle;
+const userId = jkfSyncUserId;
+const generation = jkfSyncGeneration;
 
-  const isCurrent = () =>
-    generation === jkfSyncGeneration &&
-    folder === jkfFolderHandle &&
-    hasPermission("jkf.import") === true;
+const isCurrent = () =>
+  generation === jkfSyncGeneration &&
+  folder === jkfFolderHandle &&
+  processedFolder === jkfProcessedHandle &&
+  userId === jkfSyncUserId &&
+  hasPermission("jkf.import") === true;
+
+const assertArchiveCurrent = async () => {
+
+  if (
+    !isCurrent() ||
+    !hasPermission("jkf.manage")
+  ) {
+    throw new Error("Archive authorization changed.");
+  }
+
+  const { data, error } =
+    await supabaseClient.auth.getSession();
+
+  if (
+    error ||
+    data.session?.user.id !== userId ||
+    !isCurrent() ||
+    !hasPermission("jkf.manage")
+  ) {
+    throw new Error("Archive session changed.");
+  }
+
+};
 
   const status = document.getElementById("jkfSyncStatus");
   const result = document.getElementById("jkfSyncResult");
@@ -341,7 +608,7 @@ async function runJKFSync() {
   let imported = 0;
   let skipped = 0;
   let totalRows = 0;
-
+  let archived = 0;
   try {
 
     if (await folder.queryPermission({ mode: "read" }) !== "granted") {
@@ -420,15 +687,35 @@ async function runJKFSync() {
         throw new Error(`${file.name}: Manual review required.`);
 
       }
+if (processedFolder) {
 
+  status.textContent = `Archiving: ${file.name}`;
+
+  await archiveJKFFile(
+    files[i],
+    file,
+    prepared.hash,
+    folder,
+    processedFolder,
+    assertArchiveCurrent
+  );
+
+  if (!isCurrent()) return;
+  archived++;
+}
     }
 
-    status.textContent = jkfSyncTimer !== null
-  ? "Auto Sync active — Last sync completed"
-  : "Connected — Manual sync completed";
+    if (!isCurrent()) return;
+
+const syncMode =
+  processedFolder ? "Archive mode" : "Read only";
+
+status.textContent = jkfSyncTimer !== null
+  ? `Auto Sync active — ${syncMode} — Completed`
+  : `Manual sync completed — ${syncMode}`;
 
     result.textContent =
-      `Imported: ${imported} | Skipped: ${skipped} | Rows: ${totalRows}`;
+  `Imported: ${imported} | Skipped: ${skipped} | Archived: ${archived} | Rows: ${totalRows}`;
 
     console.log("🫘 JKF SYNC COMPLETE:", {
       imported,
@@ -443,7 +730,7 @@ async function runJKFSync() {
       status.textContent = "Sync stopped — Review required";
 
       result.textContent =
-        `Imported: ${imported} | Skipped: ${skipped} | Error: ${error.message}`;
+        `Imported: ${imported} | Skipped: ${skipped} | Archived: ${archived} | Error: ${error.message}`;
     }
 
   } finally {
