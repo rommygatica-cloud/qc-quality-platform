@@ -126,12 +126,72 @@ let jkfSyncUserId = null;
 let jkfSyncTimer = null;
 let jkfSyncGeneration = 0;
 
+const JKF_SYNC_INTERVAL = 15 * 60 * 1000;
+
+function pauseJKFAutoSync() {
+
+  clearInterval(jkfSyncTimer);
+  jkfSyncTimer = null;
+
+  const nextRun =
+    document.getElementById("jkfSyncNextRun");
+
+  if (nextRun) {
+    nextRun.textContent = "";
+  }
+
+}
+
+function updateJKFNextRun() {
+
+  const nextRun =
+    document.getElementById("jkfSyncNextRun");
+
+  if (!nextRun) return;
+
+  const next = new Date(
+    Date.now() + JKF_SYNC_INTERVAL
+  );
+
+  nextRun.textContent =
+    `Next automatic sync: ${next.toLocaleString()}`;
+
+}
+
+function startJKFAutoSync() {
+
+  if (
+    !jkfFolderHandle ||
+    !jkfSyncUserId ||
+    !hasPermission("jkf.import")
+  ) return;
+
+  pauseJKFAutoSync();
+
+  jkfSyncTimer = setInterval(() => {
+
+    if (!hasPermission("jkf.import")) {
+      disconnectJKFSync();
+      return;
+    }
+
+    updateJKFNextRun();
+
+    runJKFSync();
+
+  }, JKF_SYNC_INTERVAL);
+
+  updateJKFNextRun();
+
+  console.log("🫘 JKF AUTO SYNC — STARTED (15 min)");
+
+}
+
 function disconnectJKFSync() {
 
   jkfSyncGeneration++;
 
-  clearInterval(jkfSyncTimer);
-  jkfSyncTimer = null;
+  pauseJKFAutoSync();
   jkfFolderHandle = null;
   jkfSyncUserId = null;
 
@@ -206,7 +266,10 @@ async function connectJKFFolder() {
     document.getElementById("jkfSyncNowBtn").disabled = false;
 
     console.log("🫘 JKF FOLDER CONNECTED:", fileCount);
+startJKFAutoSync();
 
+status.textContent =
+  `Connected: ${folder.name} — Read only | Auto Sync active`;
   } catch (error) {
 
     if (generation !== jkfSyncGeneration) return;
@@ -360,7 +423,9 @@ async function runJKFSync() {
 
     }
 
-    status.textContent = "Connected — Sync completed";
+    status.textContent = jkfSyncTimer !== null
+  ? "Auto Sync active — Last sync completed"
+  : "Connected — Manual sync completed";
 
     result.textContent =
       `Imported: ${imported} | Skipped: ${skipped} | Rows: ${totalRows}`;
@@ -374,6 +439,7 @@ async function runJKFSync() {
   } catch (error) {
 
     if (isCurrent()) {
+        pauseJKFAutoSync();
       status.textContent = "Sync stopped — Review required";
 
       result.textContent =
