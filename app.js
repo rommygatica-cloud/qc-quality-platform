@@ -4808,11 +4808,26 @@ loadJKFTreatmentSummary();
 
 function openInboundModule(module) {
 
-  const requiredPermission = {
+const requiredPermission = {
   "arrivals": "arrivals.view",
   "arrivals-history": "arrivals_history.view",
-  "logistics-pipeline": "jkf.view"
+  "logistics-pipeline": "jkf.view",
+  "dock-performance": "arrivals_history.view"
 };
+
+// 🫘 DOCK PERFORMANCE — ACCESS CONTROL
+
+if (module === "dock-performance") {
+
+  if (
+    typeof hasPermission !== "function" ||
+    !hasPermission("arrivals_history.view")
+  ) {
+    console.warn("Access denied to Dock Performance");
+    return;
+  }
+
+}
 
 // 🫘 JKF — ACCESS CONTROL
 
@@ -4843,6 +4858,22 @@ const home = $("inboundHomeGrid");
 const content = $("inboundModuleContent");
 
 if (!home || !content) return;
+
+// 🫘 INBOUND — DOCK PERFORMANCE
+
+if (module === "dock-performance") {
+
+  if (typeof window.openDockPerformance !== "function") {
+    console.warn("Dock Performance module not loaded");
+    return;
+  }
+
+  home.style.display = "none";
+
+  window.openDockPerformance();
+
+  return;
+}
 
 home.style.display = "none";
 

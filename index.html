@@ -255,7 +255,14 @@
   <b>🗂️ Arrivals History</b>
   <span>Review historical arrivals, manifests, and arrival notes.</span>
   </article>
+<!-- 🫘 INBOUND — DOCK PERFORMANCE -->
 
+<article class="stat qaHomeCard"
+         data-permission="arrivals_history.view"
+         onclick="openInboundModule('dock-performance')">
+  <b>📊 Dock Performance</b>
+  <span>Analyze hourly container flow, dock activity, and arrival intervals.</span>
+</article>
 <article class="stat qaHomeCard"
          data-permission="inspections.view"
          onclick="openInboundModule('inspections')">
@@ -801,6 +808,7 @@
   <script src="inspection-import.js?v=9"></script>
   <script src="app.js?v=qa-management-140"></script>
   <script src="qc-finance.js?v=2"></script>
+  <script src="dock-performance.js?v=7"></script>
   <script src="traceability.js?v=1"></script>
   <script src="qa-management.js?v=1"></script>
   <script src="https://unpkg.com/@zxing/browser@0.1.5/umd/zxing-browser.min.js"></script>
